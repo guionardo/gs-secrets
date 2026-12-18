@@ -41,6 +41,14 @@ func newFileKeyProvider(path string) *fileKeyProvider {
 	return &fileKeyProvider{path: path}
 }
 
+// NewFileKeyProvider returns the built-in file-backed KeyProvider storing the
+// raw 32-byte master key at path with owner-only permissions. It is the
+// provider used by default and can be passed to ExportKey, ImportKey, or
+// WithKeyProvider.
+func NewFileKeyProvider(path string) KeyProvider {
+	return newFileKeyProvider(path)
+}
+
 // Load reads the key from the key file and hardens its permissions. A missing
 // key file returns ErrMasterKeyMissing; it never generates a new key.
 func (p *fileKeyProvider) Load() ([]byte, error) {

@@ -35,6 +35,9 @@ gs-secrets --delete github_token
 - `gs-secrets --get key [--output FILE]` — print a secret
 - `gs-secrets --delete key` — remove a secret
 - `gs-secrets --list` — list keys
+- `gs-secrets --rekey` — rotate the master key
+- `gs-secrets --export-key FILE` — export the raw 32-byte master key for backup/migration (refuses overwrite)
+- `gs-secrets --import-key FILE` — import a raw key file into the selected provider (refuses overwrite)
 - `gs-secrets --version` — print version
 
 Common flags: `--store PATH` (vault file), `--keyfile PATH` (default file
@@ -53,8 +56,9 @@ SERVICE]` (OS credential store key), `--verbose` (diagnostics to stderr).
   selected provider: default `.gs-secrets.key` (0600) beside vault (0600),
   directory 0700; optional OS credential store via `--key-provider os`.
 - Default confidentiality rests on OS file permissions; backing up the key
-  file is required for recovery. OS provider key loss also loses the vault.
-  See SECURITY.md.
+  file or exporting a recovery key (`--export-key`) is required for recovery.
+  Exported keys are raw, unencrypted files protected only by file permissions.
+  OS provider key loss also loses the vault unless exported. See SECURITY.md.
 
 ## Build & test
 

@@ -62,7 +62,8 @@ Crypto code lives in `pkg/secrets/store.go`, key provider code in
 `pkg/secrets/oskeyprovider.go`. Changes to key handling, encryption, or file
 permissions must update [SECURITY.md](./SECURITY.md) and add tests for the
 failure modes (tampered vault, wrong key, missing key file or provider key,
-unavailable OS store, rotation rollback/recovery).
+unavailable OS store, rotation rollback/recovery, key export refusing
+overwrite, import refusing existing keys/wrong keys).
 
 The OS provider integration test is opt-in because it touches the host
 credential store and ordinary `go test` blocks real keychain access:

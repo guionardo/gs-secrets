@@ -37,17 +37,22 @@ What it does **not** protect against:
   Availability depends on the platform: locked/denied keychains and headless
   Linux sessions without a running Secret Service daemon fail explicitly; the
   provider never falls back to an unprotected key file. Vaults are bound to
-  the provider and `(service, account)` that stored their key; switching
-  providers for an existing vault is not supported yet (no key export/import),
-  and a missing key fails with `ErrMasterKeyMissing`.
+  the provider and `(service, account)` that stored their key; moving to
+  another provider or machine requires an explicit `--export-key` /
+  `--import-key` (or `ExportKey` / `ImportKey`) step, and a missing key fails
+  with `ErrMasterKeyMissing`.
 - Malware running as your user, which can read the key through whichever
   provider is selected and read both the vault and key.
 - Physical theft of the machine while unlocked.
-- Key loss: without the key file (file provider) or credential-store entry
-  (OS provider), the vault is **unrecoverable**. Back up the file-provider key
-  file together with the vault, or re-create secrets. The OS provider has no
-  cross-machine export yet and loses access if the OS credential store is
-  reset or the entry is deleted.
+- An exported raw key file (`--export-key` / `ExportKey`): it is the same
+  32-byte key as `.gs-secrets.key` and is protected only by file permissions
+  and wherever you store it. It is not passphrase-encrypted.
+- Key loss: without the key file (file provider), credential-store entry (OS
+  provider), or an exported recovery key, the vault is **unrecoverable**. Back
+  up the file-provider key file together with the vault, or export a recovery
+  key with `--export-key`; use `--import-key` to restore or migrate. The OS
+  credential store is not included in vault-directory backups, so export a key
+  before losing or resetting that store.
 
 ## Files and permissions
 
@@ -64,6 +69,12 @@ protected by the OS credential store and the user's logged-in account
 (macOS Keychain item ACL, Windows DPAPI-backed Credential Manager, or the
 Secret Service collection). During rotation a backup item with account
 `<account>.bak` is kept until the vault is re-encrypted.
+
+`--export-key FILE` (or `ExportKey`) writes the raw 32-byte key to the
+user-chosen file with the same owner-only permissions (`0600` / user DACL),
+using exclusive create so an existing path is never overwritten. It never
+prints key material. Treat that file like `.gs-secrets.key`; delete it (and
+the old key file or credential-store entry) after migration.
 
 ### Windows note
 
@@ -125,6 +136,9 @@ encrypting data under a fresh, useless key.
   `--set key=value` form exists only for non-sensitive data.
 - Secret values never appear on stderr, in `--verbose` output, or in error
   messages.
+- `--export-key` and `--import-key` never print master-key material; errors
+  contain paths and lengths only. The raw exported file is protected only by
+  its file permissions.
 - stdout carries only data (the value, key list, version); consumers can
   capture it directly. See [docs/API.md](docs/API.md) for the full
   automation contract.
@@ -140,12 +154,21 @@ vault file, on media with equivalent access protection:
 | `<user config dir>/gs-secrets/.store` | Required — holds the secrets |
 | `<user config dir>/gs-secrets/.store.lock` | No — recreated on demand |
 
-With the OS provider, no key file exists; the key is held in the OS credential
-store. Back up the vault file, but note that the OS credential-store entry is
-not included in that backup and there is no portable key export yet. Losing
-only the key (file or credential-store entry) means losing the vault. Rotating
-keys with `--rekey` does not invalidate an existing backup that contains the
-old key version.
+With the OS provider, no key file exists by default; the key is held in the
+OS credential store and is not included in a vault-directory backup. Export a
+recovery key explicitly and store it separately from the vault with equivalent
+access protection (the export is raw, not passphrase-encrypted):
+
+```sh
+gs-secrets --export-key /secure/offline/vault.key --key-provider os --key-account work-vault
+# Restore/migrate into a provider (refuses to overwrite an existing key):
+gs-secrets --import-key /secure/offline/vault.key --key-provider os --key-account work-vault
+```
+
+Losing the key file, credential-store entry, and any exported recovery key
+means losing the vault. Rotating keys with `--rekey` does not invalidate an
+existing backup that contains the old key version; after migrating providers,
+remove the old key file or credential-store entry.
 
 ## Reporting a vulnerability
 

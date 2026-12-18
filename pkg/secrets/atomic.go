@@ -19,7 +19,7 @@ func writeFileAtomic(path string, data []byte) error {
 	tmpName := tmp.Name()
 	defer func() {
 		if tmpName != "" {
-			_ = os.Remove(tmpName)
+			_ = os.Remove(tmpName) // #nosec G703 -- temp path is created by this function inside the target directory
 		}
 	}()
 	if err := tmp.Chmod(0o600); err != nil {
@@ -37,7 +37,7 @@ func writeFileAtomic(path string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("close temp file: %w", err)
 	}
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := os.Rename(tmpName, path); err != nil { // #nosec G703 -- temp path is created here; destination is the caller-chosen vault/key path
 		return fmt.Errorf("replace %s: %w", path, err)
 	}
 	tmpName = ""
@@ -48,7 +48,7 @@ func writeFileAtomic(path string, data []byte) error {
 // ensureDir creates dir with mode 0700 when missing and then hardens its
 // permissions so files created inside start from a private base.
 func ensureDir(dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil { // #nosec G703 -- directory is derived from the caller-chosen vault/key path
 		return fmt.Errorf("create directory %s: %w", dir, err)
 	}
 	if err := restrictFilePermissions(dir); err != nil {

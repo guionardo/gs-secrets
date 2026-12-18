@@ -30,6 +30,9 @@ err = s.Rekey()              // rotate the master key in place
 | `WithKeyFile(path)` | Overrides the default file provider's key location (default `<vault dir>/.gs-secrets.key`). |
 | `WithKeyProvider(provider)` | Replaces the default file provider with a custom or built-in `KeyProvider` (e.g. `NewOSKeyProvider`). Takes precedence over `WithKeyFile`; a nil provider makes `New` fail. |
 | `NewOSKeyProvider(service, account)` | Built-in provider storing the master key in the OS credential store. Fails with an explicit error if the store is unavailable; never falls back to a key file. |
+| `NewFileKeyProvider(path)` | Built-in provider storing a raw 32-byte key at `path` (the default provider). Useful with `WithKeyProvider`, `ExportKey`, and `ImportKey`. |
+| `ExportKey(provider, vaultFile, path)` | Writes the provider's master key to a new raw 32-byte key file (`0600`/user DACL, atomic create, refuses overwrite). Verifies the key decrypts `vaultFile` when it exists; pass `""` to skip. Key material is never returned or printed. |
+| `ImportKey(provider, vaultFile, keyPath)` | Reads a raw 32-byte key file and stores it in `provider`. Refuses to replace an existing provider key; verifies the key decrypts `vaultFile` when it exists before storing. A missing vault allows pre-provisioning. |
 | `Get(key)` | Returns the value and whether it exists. Never errors on missing keys; suppresses vault access errors. |
 | `GetE(key)` | Like `Get` (`value, exists, err`) but reports vault access errors: lock acquisition, read, decrypt/decode, or a missing master key file. `exists=false, err=nil` when the key is absent or expired. Errors never contain stored values. |
 | `Set(key, value, ttl)` | Upserts a secret with optional expiry (millisecond precision). |
@@ -69,6 +72,29 @@ Provider contract:
   still does not protect against a process running as the same OS user if
   that process can access the same key store.
 
+### Backup, recovery, and migration
+
+`ExportKey(provider, vaultFile, path)` writes the raw 32-byte master key to a
+new file with owner-only permissions, refusing to overwrite an existing path;
+when `vaultFile` exists the key is verified against it first. `ImportKey`
+performs the reverse into an empty provider, refusing to replace an existing
+key and verifying against the existing vault before storing. Pass `""` as
+`vaultFile` to skip vault verification (for example when pre-provisioning a
+key before copying the vault). Both functions keep key material out of return
+values and error messages. Example:
+
+```go
+provider, err := secrets.NewOSKeyProvider("gs-secrets", "work-vault")
+if err != nil { /* store unavailable */ }
+err = secrets.ExportKey(provider, "/path/to/vault/.store", "/secure/backup/vault.key")
+// Later, on the destination provider:
+err = secrets.ImportKey(destination, "/path/to/vault/.store", "/secure/backup/vault.key")
+```
+
+An exported key file is the same raw format as `.gs-secrets.key`; it is only
+as safe as its file permissions. After migrating, delete the old key file or
+credential-store entry so the old provider no longer unlocks the vault.
+
 ### Built-in OS key provider
 
 `NewOSKeyProvider(service, account)` returns an `*OSKeyProvider` backed by the
@@ -85,11 +111,13 @@ no NUL bytes), probes the OS store, and returns an error when the store is
 unavailable — unsupported platform, headless Linux without a Secret Service
 daemon, a locked store, user denial, or timeout. There is **no silent fallback
 to a key file**. Use a stable `(service, account)` pair per vault: the key is
-looked up by those names, and moving to another pair or another machine does
-not bring the key with it. A vault created with one provider is bound to that
-provider's stored key; `New` fails with `ErrMasterKeyMissing` if the selected
-provider has no key, and provider-to-provider migration is not supported yet
-(there is no key export/import).
+looked up by those names, and moving to another pair, provider, or machine
+does not bring the key with it. A vault is bound to the key stored by its
+provider; `New` fails with `ErrMasterKeyMissing` if the selected provider has
+no key. Use `ExportKey` from the old provider and `ImportKey` into the new
+provider (or the CLI `--export-key` / `--import-key` flags) for recovery and
+migration; `ImportKey` never overwrites an existing provider key and verifies
+the key against the vault when present.
 
 During `Rotate`, the previous key is stored under the same service with
 account `<account>.bak` until the vault re-encryption finishes. If the process
@@ -134,6 +162,15 @@ The CLI is designed to be driven from other processes:
   NAME` and optionally accepts `--key-service NAME` (default `gs-secrets`);
   it uses the OS credential store and cannot be combined with `--keyfile`.
   Provider startup failures are explicit and never fall back to a file.
+- **Key export/import**: `--export-key FILE` writes the active provider's raw
+  32-byte key to a new file for backup/migration, refuses to overwrite, and
+  writes nothing to stdout or stderr (except a path-only `--verbose` line).
+  `--import-key FILE` stores a raw key file in the selected provider, refusing
+  to replace an existing key and verifying the key against the vault when the
+  vault exists. Neither command prints key material; exported files have the
+  same owner-only permissions as `.gs-secrets.key` and are only as safe as
+  their storage. After migrating providers, remove the old key file or
+  credential-store entry.
 - **Secret values never appear in process arguments.** Use `--set key` to
   read the value from stdin, or `--set key --prompt` for a masked terminal
   prompt:
@@ -180,7 +217,9 @@ do not log the returned string.
 ## Concurrency and lifecycle
 
 - **Atomic writes**: vault and key files are replaced via temp file + fsync +
-  rename; a crash or interruption never leaves a truncated file.
+  rename; exported key files are created with exclusive create (`O_EXCL`) and
+  fsynced without overwriting existing paths, so a crash never leaves a
+  truncated vault or rotated key file and an existing backup is never clobbered.
 - **Inter-process serialization**: every operation takes an advisory
   exclusive lock on `<vault file>.lock` for its read-modify-write cycle.
   Concurrent processes see a consistent vault with no lost updates. The
@@ -202,8 +241,12 @@ do not log the returned string.
   the master key. With the file provider, back up
   `<vault dir>/.gs-secrets.key` together with the vault file, on media with
   equivalent access protection. With the OS provider, the key lives in the OS
-  credential store: losing or resetting that store loses the vault, and there
-  is no cross-machine key export yet.
+  credential store: losing or resetting that store loses the vault unless you
+  exported a recovery key with `--export-key` (or `ExportKey`). Exported key
+  files are raw 32-byte keys protected only by file permissions; store them
+  separately from the vault with equivalent protection. To migrate, export from
+  the source provider, import into the destination provider, verify access,
+  then remove the old key from the source.
 
 ## Permissions by platform
 

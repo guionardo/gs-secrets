@@ -22,9 +22,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Manager, or Linux/BSD Secret Service using a pure-Go keychain binding
   (`CGO_ENABLED=0`). Unavailable stores fail explicitly with no file fallback;
   rotation keeps `<account>.bak` for recovery via `RestoreBackup()`; the
-  default remains the file provider. A vault stays bound to the provider that
-  stored its key; switching providers for an existing vault is not supported
-  yet (no key export/import).
+  default remains the file provider.
+- **Explicit master-key export/import** for backup, disaster recovery, and
+  provider/machine migration: `secrets.ExportKey` / `secrets.ImportKey`,
+  `secrets.NewFileKeyProvider`, and CLI `--export-key FILE` /
+  `--import-key FILE`. Exports write the raw 32-byte key file with
+  owner-only permissions via exclusive create (refusing overwrite, never
+  printing key material); imports refuse to replace an existing provider key
+  and verify the key decrypts the vault before storing. Provider selection
+  remains explicit per invocation; after migrating, the old key file or OS
+  credential-store entry must be removed separately.
 
 ### Changed
 

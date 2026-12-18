@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -27,10 +28,10 @@ import (
 var version = "dev"
 
 // ErrNoCommand is returned when no command flag was given.
-var ErrNoCommand = errors.New("no command specified: use --set, --get, --delete, --list or --rekey")
+var ErrNoCommand = errors.New("no command specified: use --set, --get, --delete, --list, --rekey, --export-key or --import-key")
 
 // ErrMultipleCommands is returned when more than one command flag was given.
-var ErrMultipleCommands = errors.New("specify exactly one command: --set, --get, --delete, --list or --rekey")
+var ErrMultipleCommands = errors.New("specify exactly one command: --set, --get, --delete, --list, --rekey, --export-key or --import-key")
 
 // newOSKeyProvider creates the OS credential-store provider for the CLI. It is
 // a package variable so tests can substitute an in-memory provider.
@@ -51,6 +52,8 @@ type options struct {
 	keyProvider    string
 	keyService     string
 	keyAccount     string
+	exportKeyFile  string
+	importKeyFile  string
 	outputFile     string
 	verbose        bool
 	version        bool
@@ -76,6 +79,9 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		if err != nil {
 			return fmt.Errorf("resolve default vault path: %w", err)
 		}
+	}
+	if opts.command == "export-key" || opts.command == "import-key" {
+		return executeKeyTransfer(opts, stderr)
 	}
 
 	out := io.Writer(stdout)
@@ -110,7 +116,7 @@ func buildStoreOptions(opts *options) ([]secrets.Option, error) {
 		}
 		return []secrets.Option{secrets.WithKeyFile(opts.keyFile)}, nil
 	case "os":
-		provider, err := newOSKeyProvider(opts.keyService, opts.keyAccount)
+		provider, err := buildKeyProvider(opts)
 		if err != nil {
 			return nil, err
 		}
@@ -118,6 +124,50 @@ func buildStoreOptions(opts *options) ([]secrets.Option, error) {
 	default:
 		return nil, fmt.Errorf("unknown key provider %q: use file or os", opts.keyProvider)
 	}
+}
+
+// buildKeyProvider constructs the selected provider without opening a vault,
+// for key export/import commands that must work before a key exists.
+func buildKeyProvider(opts *options) (secrets.KeyProvider, error) {
+	switch opts.keyProvider {
+	case "", "file":
+		keyFile := opts.keyFile
+		if keyFile == "" {
+			keyFile = filepath.Join(filepath.Dir(opts.storeFile), ".gs-secrets.key")
+		}
+		return secrets.NewFileKeyProvider(keyFile), nil
+	case "os":
+		return newOSKeyProvider(opts.keyService, opts.keyAccount)
+	default:
+		return nil, fmt.Errorf("unknown key provider %q: use file or os", opts.keyProvider)
+	}
+}
+
+// executeKeyTransfer handles --export-key and --import-key. These commands
+// operate on the provider directly so recovery works when the vault exists
+// but its key is missing.
+func executeKeyTransfer(opts *options, stderr io.Writer) error {
+	provider, err := buildKeyProvider(opts)
+	if err != nil {
+		return err
+	}
+	switch opts.command {
+	case "export-key":
+		if err := secrets.ExportKey(provider, opts.storeFile, opts.exportKeyFile); err != nil {
+			return err
+		}
+		if opts.verbose {
+			fmt.Fprintf(stderr, "master key exported: %s\n", opts.exportKeyFile)
+		}
+	case "import-key":
+		if err := secrets.ImportKey(provider, opts.storeFile, opts.importKeyFile); err != nil {
+			return err
+		}
+		if opts.verbose {
+			fmt.Fprintf(stderr, "master key imported\n")
+		}
+	}
+	return nil
 }
 
 // execute runs the selected command against the store.
@@ -174,10 +224,14 @@ Usage:
   gs-secrets --delete key [--store PATH] [--keyfile PATH]
   gs-secrets --list [--store PATH] [--keyfile PATH]
   gs-secrets --rekey [--store PATH] [--keyfile PATH]
+  gs-secrets --export-key FILE [--store PATH] [provider flags]
+  gs-secrets --import-key FILE [--store PATH] [provider flags]
   gs-secrets --version
 
   Use --key-provider os --key-account ACCOUNT [--key-service SERVICE] to keep
   the master key in the OS credential store instead of a key file.
+  --export-key writes a raw 32-byte key file (refusing overwrite);
+  --import-key imports one into the selected provider (refusing overwrite).
 
 Flags:
 `)
@@ -188,6 +242,8 @@ Flags:
 	fs.StringVar(&deleteArg, "delete", "", "delete the secret for a key")
 	fs.BoolVar(&list, "list", false, "list stored keys")
 	fs.BoolVar(&opts.rekey, "rekey", false, "rotate the master key and re-encrypt the vault")
+	fs.StringVar(&opts.exportKeyFile, "export-key", "", "export the master key to FILE as a raw 32-byte key file (refuses overwrite)")
+	fs.StringVar(&opts.importKeyFile, "import-key", "", "import a raw 32-byte master key from FILE into the selected provider (refuses overwrite)")
 	fs.BoolVar(&opts.prompt, "prompt", false, "read the secret value for --set from a masked terminal prompt instead of stdin")
 	fs.BoolVar(&opts.version, "version", false, "print version and exit")
 	fs.DurationVar(&opts.ttl, "ttl", 0, "time to live for a secret set with --set (e.g. 1h, 30m); 0 means never expire")
@@ -216,12 +272,18 @@ Flags:
 	if opts.prompt && !opts.valueFromStdin {
 		return nil, errors.New("--prompt can only be used with --set key (no inline value)")
 	}
-	if err := validateCommands(setArg != "", getArg != "", deleteArg != "", list, opts.rekey); err != nil {
+	if err := validateCommands(setArg != "", getArg != "", deleteArg != "", list, opts.rekey, opts.exportKeyFile != "", opts.importKeyFile != ""); err != nil {
 		if errors.Is(err, ErrNoCommand) {
 			fs.Usage()
 		}
 		return nil, err
 	}
+	selectCommand(opts, setArg, getArg, deleteArg, list)
+	return opts, nil
+}
+
+// selectCommand maps the single validated command flag to opts.command/opts.key.
+func selectCommand(opts *options, setArg, getArg, deleteArg string, list bool) {
 	switch {
 	case setArg != "":
 		opts.command = "set"
@@ -235,8 +297,11 @@ Flags:
 		opts.command = "list"
 	case opts.rekey:
 		opts.command = "rekey"
+	case opts.exportKeyFile != "":
+		opts.command = "export-key"
+	case opts.importKeyFile != "":
+		opts.command = "import-key"
 	}
-	return opts, nil
 }
 
 // validateKeyProviderFlags rejects contradictory master key provider flags so
@@ -337,9 +402,9 @@ func readSecret(stdin io.Reader, prompt bool, stderr io.Writer) (string, error) 
 }
 
 // validateCommands enforces that exactly one command flag was provided.
-func validateCommands(hasSet, hasGet, hasDelete, hasList, hasRekey bool) error {
+func validateCommands(hasSet, hasGet, hasDelete, hasList, hasRekey, hasExport, hasImport bool) error {
 	count := 0
-	for _, present := range []bool{hasSet, hasGet, hasDelete, hasList, hasRekey} {
+	for _, present := range []bool{hasSet, hasGet, hasDelete, hasList, hasRekey, hasExport, hasImport} {
 		if present {
 			count++
 		}

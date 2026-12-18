@@ -72,6 +72,8 @@ gs-secrets --get key [--output FILE] [--store PATH] [--keyfile PATH]
 gs-secrets --delete key [--store PATH] [--keyfile PATH]
 gs-secrets --list [--store PATH] [--keyfile PATH]
 gs-secrets --rekey [--store PATH] [--keyfile PATH]
+gs-secrets --export-key FILE [--store PATH] [provider flags]
+gs-secrets --import-key FILE [--store PATH] [provider flags]
 gs-secrets --version
 ```
 
@@ -79,10 +81,16 @@ Use `--key-provider os --key-account ACCOUNT` (optionally `--key-service
 SERVICE`, default `gs-secrets`) to keep the master key in the OS credential
 store — macOS Keychain, Windows Credential Manager, or Linux/BSD Secret
 Service — instead of a key file. The OS store is probed on startup and there is
-no silent fallback to a file. A vault created with one provider stays bound to
-that provider's stored key; switching providers for an existing vault is not
-supported yet (no key import/export), so start a new vault or keep the current
-provider.
+no silent fallback to a file. Provider selection is explicit per invocation.
+
+For recovery or migration, `--export-key FILE` writes the raw 32-byte master
+key to a new file (atomic create, `0600`/user-DACL, never stdout, refuses to
+overwrite). `--import-key FILE` stores that key in the selected provider,
+refusing to replace an existing key; when the vault exists, the key is verified
+against it first. To switch an existing vault between providers, export from
+the old provider, import into the new one, verify access, then securely remove
+the old key file or OS credential-store entry. The exported key file is only
+as safe as its file permissions.
 
 **Never pass secrets as command-line arguments.** Use `--set key` to feed
 the value via stdin, or `--set key --prompt` for a masked terminal prompt.
@@ -98,6 +106,8 @@ value would be visible in the process argument list.
 | `--delete key` | Remove a secret. Deleting a missing key is not an error. |
 | `--list` | List stored keys, sorted, never values. |
 | `--rekey` | Rotate the master key and re-encrypt the vault (backup of the old key kept as `.bak` until completion). |
+| `--export-key FILE` | Export the current master key as a raw 32-byte key file for backup/migration. Refuses to overwrite an existing file; never writes key material to stdout/stderr. |
+| `--import-key FILE` | Import a raw 32-byte key file into the selected provider. Refuses to overwrite an existing provider key; verifies the key against the vault when it exists. |
 | `--ttl DURATION` | Time to live for `--set`, e.g. `1h`, `30m`, `90s`. `0` (default) means never expires. |
 | `--store PATH` | Vault file. Default: `<user config dir>/gs-secrets/.store`. |
 | `--keyfile PATH` | Master key file for the default `file` provider. Default: `<vault dir>/.gs-secrets.key`. Cannot be combined with `--key-provider os`. |
@@ -131,6 +141,10 @@ gs-secrets --get api_key --output /tmp/key
 # Keep the master key in the OS credential store (account name is explicit)
 gs-secrets --set api_key=secret --key-provider os --key-account work-vault
 gs-secrets --get api_key --key-provider os --key-account work-vault
+
+# Export a recovery key (refuses to overwrite) and import it into a new machine
+gs-secrets --export-key /secure/backup/vault.key --key-provider os --key-account work-vault
+gs-secrets --import-key /secure/backup/vault.key --key-provider os --key-account work-vault
 ```
 
 For automation contracts (stdout purity, exit codes, safe stdin capture,
@@ -173,9 +187,11 @@ s, err := secrets.New("/path/to/vault/.store", secrets.WithKeyProvider(provider)
 ```
 
 `provider.RestoreBackup()` recovers the previous key after an interrupted
-rotation. See [docs/API.md](docs/API.md) for the provider contract and platform
-details. The full threat model in [SECURITY.md](./SECURITY.md) applies to
-library use too.
+rotation. Explicit recovery and migration use `secrets.ExportKey` /
+`secrets.ImportKey` (or the CLI `--export-key` / `--import-key` flags) with a
+provider from `NewOSKeyProvider` or `NewFileKeyProvider`. See
+[docs/API.md](docs/API.md) for the provider contract and platform details. The
+full threat model in [SECURITY.md](./SECURITY.md) applies to library use too.
 
 ## How it works
 
@@ -193,7 +209,8 @@ rotates the key in place with a recoverable backup (`.gs-secrets.key.bak` for
 the file provider, or an `<account>.bak` credential-store entry for the OS
 provider). See [SECURITY.md](./SECURITY.md) for the full threat model — in
 short: **the vault is only as safe as the key provider and OS account
-permissions**. The key is generated on first use and never leaves the machine.
+permissions**. The key is generated on first use and stays in the selected
+provider unless you explicitly export it for backup or migration.
 
 ## Features
 
@@ -201,6 +218,7 @@ permissions**. The key is generated on first use and never leaves the machine.
 - AES-256-GCM authenticated encryption (tampering is detected and rejected)
 - Per-secret TTL with millisecond precision
 - Random master key generated on first use; file provider by default, optional OS credential-store provider (macOS Keychain, Windows Credential Manager, Linux/BSD Secret Service)
+- Explicit raw key export/import for backup, disaster recovery, and provider/machine migration (refuses overwrite; never printed to stdout)
 - Default paths follow the OS user config directory
 - Pure Go (`CGO_ENABLED=0`); optional OS key store via small pure-Go bindings, no CLI subprocesses for key storage
 - Thread-safe store, race-detector clean
