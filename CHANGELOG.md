@@ -41,6 +41,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   errors) and all behavior are unchanged. Vault format, key file, and CLI
   behavior are unaffected.
 
+### Fixed
+
+- **Concurrent first open could create mismatched master keys** (#3).
+  `New` checked for the vault and loaded/generated the key before taking the
+  vault lock, so two processes opening a missing vault concurrently could
+  both generate and store different keys; one Store would then encrypt with
+  a key the provider no longer held and the vault became unreadable. `New`
+  now performs the vault-existence check, key load/create, and permission
+  hardening under the vault lock.
+
 ## [0.5.1] - 2026-10-03
 
 ### Fixed
