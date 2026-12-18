@@ -223,6 +223,9 @@ func TestKeyProviderFlagErrors(t *testing.T) {
 		{"keyfile conflict", []string{"--key-provider", "os", "--key-account", "acct", "--keyfile", filepath.Join(dir, "key")}, "--keyfile"},
 		{"account with file", []string{"--key-account", "acct"}, "require --key-provider os"},
 		{"service with file", []string{"--key-service", "svc"}, "require --key-provider os"},
+		{"timeout with file", []string{"--key-timeout", "5s"}, "require --key-provider os"},
+		{"zero timeout", []string{"--key-provider", "os", "--key-account", "acct", "--key-timeout", "0s"}, "--key-timeout must be positive"},
+		{"negative timeout", []string{"--key-provider", "os", "--key-account", "acct", "--key-timeout", "-1s"}, "--key-timeout must be positive"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

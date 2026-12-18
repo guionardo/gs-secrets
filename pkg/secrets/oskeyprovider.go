@@ -5,10 +5,33 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/ironpark/keychain"
 )
+
+// OSKeyProviderOption configures NewOSKeyProvider.
+type OSKeyProviderOption func(*osKeyProviderConfig)
+
+type osKeyProviderConfig struct {
+	timeout time.Duration
+}
+
+// WithOSKeyTimeout sets the per-operation timeout for OS credential-store
+// calls, including the startup availability probe. The timeout must be
+// positive; omitting this option keeps the keychain library default (20s).
+func WithOSKeyTimeout(timeout time.Duration) OSKeyProviderOption {
+	return func(c *osKeyProviderConfig) {
+		c.timeout = timeout
+	}
+}
+
+// openOSKeychain is a package variable so tests can observe the configured
+// timeout without touching the real OS credential store.
+var openOSKeychain = func(ctx context.Context, timeout time.Duration) (keychain.Store, error) {
+	return keychain.System(ctx, keychain.WithTimeout(timeout))
+}
 
 // OSKeyProvider is a KeyProvider backed by the operating system's credential
 // store: macOS Keychain, Windows Credential Manager, or the freedesktop
@@ -26,12 +49,22 @@ type OSKeyProvider struct {
 
 // NewOSKeyProvider returns a KeyProvider backed by the host OS credential
 // store for service and account. It probes the store and returns an error
-// when none is available; it never falls back to a file provider.
-func NewOSKeyProvider(service, account string) (*OSKeyProvider, error) {
+// when none is available; it never falls back to a file provider. Options
+// configure the keychain operation timeout (see WithOSKeyTimeout).
+func NewOSKeyProvider(service, account string, opts ...OSKeyProviderOption) (*OSKeyProvider, error) {
 	if err := validateOSKeyIdentifiers(service, account); err != nil {
 		return nil, err
 	}
-	store, err := keychain.System(context.Background())
+	cfg := osKeyProviderConfig{timeout: keychain.DefaultTimeout}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	if cfg.timeout <= 0 {
+		return nil, errors.New("OS key provider: timeout must be positive")
+	}
+	store, err := openOSKeychain(context.Background(), cfg.timeout)
 	if err != nil {
 		return nil, fmt.Errorf("open OS key provider: %w", err)
 	}

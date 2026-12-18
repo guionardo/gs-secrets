@@ -33,9 +33,13 @@ var ErrNoCommand = errors.New("no command specified: use --set, --get, --delete,
 // ErrMultipleCommands is returned when more than one command flag was given.
 var ErrMultipleCommands = errors.New("specify exactly one command: --set, --get, --delete, --list, --rekey, --export-key or --import-key")
 
-// newOSKeyProvider creates the OS credential-store provider for the CLI. It is
-// a package variable so tests can substitute an in-memory provider.
-var newOSKeyProvider = func(service, account string) (secrets.KeyProvider, error) {
+// newOSKeyProvider creates the OS credential-store provider for the CLI. A
+// zero timeout means the provider default. It is a package variable so tests
+// can substitute an in-memory provider.
+var newOSKeyProvider = func(service, account string, timeout time.Duration) (secrets.KeyProvider, error) {
+	if timeout > 0 {
+		return secrets.NewOSKeyProvider(service, account, secrets.WithOSKeyTimeout(timeout))
+	}
 	return secrets.NewOSKeyProvider(service, account)
 }
 
@@ -52,6 +56,7 @@ type options struct {
 	keyProvider    string
 	keyService     string
 	keyAccount     string
+	keyTimeout     time.Duration
 	exportKeyFile  string
 	importKeyFile  string
 	outputFile     string
@@ -137,7 +142,7 @@ func buildKeyProvider(opts *options) (secrets.KeyProvider, error) {
 		}
 		return secrets.NewFileKeyProvider(keyFile), nil
 	case "os":
-		return newOSKeyProvider(opts.keyService, opts.keyAccount)
+		return newOSKeyProvider(opts.keyService, opts.keyAccount, opts.keyTimeout)
 	default:
 		return nil, fmt.Errorf("unknown key provider %q: use file or os", opts.keyProvider)
 	}
@@ -228,8 +233,9 @@ Usage:
   gs-secrets --import-key FILE [--store PATH] [provider flags]
   gs-secrets --version
 
-  Use --key-provider os --key-account ACCOUNT [--key-service SERVICE] to keep
-  the master key in the OS credential store instead of a key file.
+  Use --key-provider os --key-account ACCOUNT [--key-service SERVICE]
+  [--key-timeout DURATION] to keep the master key in the OS credential
+  store instead of a key file. The OS keychain timeout defaults to 20s.
   --export-key writes a raw 32-byte key file (refusing overwrite);
   --import-key imports one into the selected provider (refusing overwrite).
 
@@ -252,6 +258,7 @@ Flags:
 	fs.StringVar(&opts.keyProvider, "key-provider", "file", "master key backend: file or os (OS credential store)")
 	fs.StringVar(&opts.keyService, "key-service", "gs-secrets", "OS credential store service name (with --key-provider os)")
 	fs.StringVar(&opts.keyAccount, "key-account", "", "OS credential store account name (required with --key-provider os)")
+	fs.DurationVar(&opts.keyTimeout, "key-timeout", 0, "OS credential store operation timeout (with --key-provider os; default 20s)")
 	fs.StringVar(&opts.outputFile, "output", "", "write command output to FILE instead of stdout")
 	fs.BoolVar(&opts.verbose, "verbose", false, "print progress messages to stderr")
 	if err := fs.Parse(args); err != nil {
@@ -311,8 +318,8 @@ func validateKeyProviderFlags(opts *options, fs *flag.FlagSet) error {
 	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
 	switch opts.keyProvider {
 	case "file":
-		if set["key-account"] || set["key-service"] {
-			return errors.New("--key-account and --key-service require --key-provider os")
+		if set["key-account"] || set["key-service"] || set["key-timeout"] {
+			return errors.New("--key-account, --key-service and --key-timeout require --key-provider os")
 		}
 		return nil
 	case "os":
@@ -321,6 +328,9 @@ func validateKeyProviderFlags(opts *options, fs *flag.FlagSet) error {
 		}
 		if opts.keyAccount == "" {
 			return errors.New("--key-provider os requires --key-account")
+		}
+		if set["key-timeout"] && opts.keyTimeout <= 0 {
+			return errors.New("--key-timeout must be positive")
 		}
 		return nil
 	default:

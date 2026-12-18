@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ironpark/keychain"
 	"github.com/stretchr/testify/assert"
@@ -106,6 +107,42 @@ func TestNewOSKeyProviderUnavailableIsExplicit(t *testing.T) {
 	require.Error(t, err)
 	assert.Nil(t, p)
 	assert.ErrorIs(t, err, keychain.ErrUnavailable)
+}
+
+func TestNewOSKeyProviderTimeout(t *testing.T) {
+	original := openOSKeychain
+	t.Cleanup(func() { openOSKeychain = original })
+	var got time.Duration
+	openOSKeychain = func(_ context.Context, timeout time.Duration) (keychain.Store, error) {
+		got = timeout
+		return keychain.NewMemory(), nil
+	}
+
+	_, err := NewOSKeyProvider("gs-secrets-test", "vault")
+	require.NoError(t, err)
+	assert.Equal(t, keychain.DefaultTimeout, got, "omitting the option should keep the library default")
+
+	_, err = NewOSKeyProvider("gs-secrets-test", "vault", WithOSKeyTimeout(1500*time.Millisecond))
+	require.NoError(t, err)
+	assert.Equal(t, 1500*time.Millisecond, got)
+}
+
+func TestNewOSKeyProviderRejectsNonPositiveTimeout(t *testing.T) {
+	original := openOSKeychain
+	t.Cleanup(func() { openOSKeychain = original })
+	opened := false
+	openOSKeychain = func(context.Context, time.Duration) (keychain.Store, error) {
+		opened = true
+		return keychain.NewMemory(), nil
+	}
+
+	for _, timeout := range []time.Duration{0, -time.Second} {
+		p, err := NewOSKeyProvider("gs-secrets-test", "vault", WithOSKeyTimeout(timeout))
+		require.Error(t, err)
+		assert.Nil(t, p)
+		assert.Contains(t, err.Error(), "timeout")
+		assert.False(t, opened, "invalid timeout must not open the keychain")
+	}
 }
 
 func TestOSKeyProviderMissingKeyDoesNotCreate(t *testing.T) {

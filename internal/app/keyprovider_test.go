@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -57,8 +58,9 @@ func TestRunWithOSKeyProvider(t *testing.T) {
 	t.Cleanup(func() { newOSKeyProvider = original })
 
 	var gotService, gotAccount string
-	newOSKeyProvider = func(service, account string) (secrets.KeyProvider, error) {
-		gotService, gotAccount = service, account
+	var gotTimeout time.Duration
+	newOSKeyProvider = func(service, account string, timeout time.Duration) (secrets.KeyProvider, error) {
+		gotService, gotAccount, gotTimeout = service, account, timeout
 		return provider, nil
 	}
 
@@ -68,6 +70,7 @@ func TestRunWithOSKeyProvider(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "svc-1", gotService)
 	assert.Equal(t, "acct-1", gotAccount)
+	assert.Zero(t, gotTimeout, "omitting --key-timeout should use the provider default")
 	_, statErr := os.Stat(filepath.Join(dir, ".gs-secrets.key"))
 	assert.True(t, os.IsNotExist(statErr), "OS key provider must not create the default key file")
 
@@ -83,7 +86,7 @@ func TestRunWithOSKeyProviderFailureDoesNotFallBack(t *testing.T) {
 	providerErr := errors.New("credential store unavailable")
 	original := newOSKeyProvider
 	t.Cleanup(func() { newOSKeyProvider = original })
-	newOSKeyProvider = func(string, string) (secrets.KeyProvider, error) {
+	newOSKeyProvider = func(string, string, time.Duration) (secrets.KeyProvider, error) {
 		return nil, providerErr
 	}
 
@@ -96,4 +99,28 @@ func TestRunWithOSKeyProviderFailureDoesNotFallBack(t *testing.T) {
 	assert.True(t, os.IsNotExist(statErr), "failed provider must not create a vault")
 	_, statErr = os.Stat(filepath.Join(dir, ".gs-secrets.key"))
 	assert.True(t, os.IsNotExist(statErr), "failed provider must not fall back to a key file")
+}
+
+func TestRunWithOSKeyProviderTimeout(t *testing.T) {
+	dir := t.TempDir()
+	provider := &memoryProvider{}
+	original := newOSKeyProvider
+	t.Cleanup(func() { newOSKeyProvider = original })
+
+	var gotTimeout time.Duration
+	newOSKeyProvider = func(service, account string, timeout time.Duration) (secrets.KeyProvider, error) {
+		gotTimeout = timeout
+		return provider, nil
+	}
+
+	var out, errOut bytes.Buffer
+	args := []string{
+		"--store", filepath.Join(dir, ".store"),
+		"--set", "k=v",
+		"--key-provider", "os",
+		"--key-account", "acct",
+		"--key-timeout", "3s",
+	}
+	require.NoError(t, Run(args, strings.NewReader(""), &out, &errOut))
+	assert.Equal(t, 3*time.Second, gotTimeout)
 }

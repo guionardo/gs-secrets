@@ -29,7 +29,8 @@ err = s.Rekey()              // rotate the master key in place
 | `New(storeFile, ...Option)` | Opens (or creates) the vault, loads/generates the master key through the selected provider, hardens permissions, verifies vault/key decryption state. Fails with `ErrMasterKeyMissing` if the vault exists but the provider has no key. |
 | `WithKeyFile(path)` | Overrides the default file provider's key location (default `<vault dir>/.gs-secrets.key`). |
 | `WithKeyProvider(provider)` | Replaces the default file provider with a custom or built-in `KeyProvider` (e.g. `NewOSKeyProvider`). Takes precedence over `WithKeyFile`; a nil provider makes `New` fail. |
-| `NewOSKeyProvider(service, account)` | Built-in provider storing the master key in the OS credential store. Fails with an explicit error if the store is unavailable; never falls back to a key file. |
+| `NewOSKeyProvider(service, account, ...OSKeyProviderOption)` | Built-in provider storing the master key in the OS credential store. Fails with an explicit error if the store is unavailable; never falls back to a key file. Timeout defaults to 20s per operation. |
+| `WithOSKeyTimeout(timeout)` | Sets the per-operation timeout for `NewOSKeyProvider`, including the startup probe. Must be positive; applies to every keychain call. |
 | `NewFileKeyProvider(path)` | Built-in provider storing a raw 32-byte key at `path` (the default provider). Useful with `WithKeyProvider`, `ExportKey`, and `ImportKey`. |
 | `ExportKey(provider, vaultFile, path)` | Writes the provider's master key to a new raw 32-byte key file (`0600`/user DACL, atomic create, refuses overwrite). Verifies the key decrypts `vaultFile` when it exists; pass `""` to skip. Key material is never returned or printed. |
 | `ImportKey(provider, vaultFile, keyPath)` | Reads a raw 32-byte key file and stores it in `provider`. Refuses to replace an existing provider key; verifies the key decrypts `vaultFile` when it exists before storing. A missing vault allows pre-provisioning. |
@@ -103,8 +104,8 @@ vault.
 
 ### Built-in OS key provider
 
-`NewOSKeyProvider(service, account)` returns an `*OSKeyProvider` backed by the
-host's credential vault:
+`NewOSKeyProvider(service, account, opts...)` returns an `*OSKeyProvider`
+backed by the host's credential vault:
 
 | OS | Backend |
 | --- | --- |
@@ -130,9 +131,15 @@ account `<account>.bak` until the vault re-encryption finishes. If the process
 is interrupted mid-rotation, decryption errors mention the backup and
 `OSKeyProvider.RestoreBackup()` restores the previous key and removes the
 backup. The provider is consulted on every vault load to detect a missing key,
-so OS prompts or store latency can affect each operation. As with all
-providers, it does not protect against another process running as the same OS
-user that can access the same credential store.
+so OS prompts or store latency can affect each operation. This check is
+intentional: caching the loaded key or skipping the call would let operations
+continue after the credential-store entry was removed or the provider started
+failing, and any real availability check on an OS store still has to call it.
+Each credential-store operation, including the startup probe, is bounded by a
+per-operation timeout: 20s by default (the `ironpark/keychain` default), or
+the positive duration passed with `WithOSKeyTimeout` (CLI: `--key-timeout`).
+As with all providers, it does not protect against another process running as
+the same OS user that can access the same credential store.
 
 ### Versioning policy
 
@@ -165,9 +172,11 @@ The CLI is designed to be driven from other processes:
 - **Exit codes**: `0` success, `1` any failure (including missing secret).
 - **Master key provider selection**: `--key-provider file` (default) uses the
   key file (`--keyfile PATH`). `--key-provider os` requires `--key-account
-  NAME` and optionally accepts `--key-service NAME` (default `gs-secrets`);
-  it uses the OS credential store and cannot be combined with `--keyfile`.
-  Provider startup failures are explicit and never fall back to a file.
+  NAME` and optionally accepts `--key-service NAME` (default `gs-secrets`)
+  and `--key-timeout DURATION` (positive, default `20s` per OS store
+  operation); it uses the OS credential store and cannot be combined with
+  `--keyfile`. Provider startup failures are explicit and never fall back to a
+  file.
 - **Key export/import**: `--export-key FILE` writes the active provider's raw
   32-byte key to a new file for backup/migration, refuses to overwrite, and
   writes nothing to stdout or stderr (except a path-only `--verbose` line).
