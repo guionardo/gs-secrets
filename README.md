@@ -84,6 +84,13 @@ Credential Manager, or Linux/BSD Secret Service — instead of a key file. The
 OS store is probed on startup and there is no silent fallback to a file.
 Provider selection is explicit per invocation.
 
+Each `(service, account)` pair is one per-user credential-store entry. Use a
+unique account for every vault: two vaults sharing a pair share the master
+key, and rotating one vault (`--rekey`) replaces that entry so the other vault
+can no longer be decrypted. Account names ending in `.bak` (case-insensitive)
+are reserved for rotation backups, and `:` is rejected in both identifiers
+because Windows maps the pair to `<service>:<account>`.
+
 For recovery or migration, `--export-key FILE` writes the raw 32-byte master
 key to a new file (atomic create, `0600`/user-DACL, never stdout, refuses to
 overwrite). `--import-key FILE` stores that key in the selected provider,
@@ -117,8 +124,8 @@ value would be visible in the process argument list.
 | `--store PATH` | Vault file. Default: `<user config dir>/gs-secrets/.store`. |
 | `--keyfile PATH` | Master key file for the default `file` provider. Default: `<vault dir>/.gs-secrets.key`. Cannot be combined with `--key-provider os`. |
 | `--key-provider NAME` | Master key backend: `file` (default) or `os` (OS credential store). |
-| `--key-service NAME` | OS credential store service name for `--key-provider os`. Default: `gs-secrets`. |
-| `--key-account NAME` | OS credential store account name; required with `--key-provider os` and identifies which vault/key pair to use. |
+| `--key-service NAME` | OS credential store service name for `--key-provider os`. Default: `gs-secrets`. Must not contain `:`. |
+| `--key-account NAME` | OS credential store account name; required with `--key-provider os`. Use a unique name per vault; must not contain `:` or end in `.bak` (case-insensitive, reserved for rotation backups). |
 | `--key-timeout DURATION` | Per-operation OS credential-store timeout for `--key-provider os` (e.g. `5s`); must be positive. Default: `20s`. |
 | `--output FILE` | Write command output to FILE instead of stdout. |
 | `--verbose` | Print progress messages to stderr (never secret values). |

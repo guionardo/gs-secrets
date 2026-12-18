@@ -76,6 +76,13 @@ on every vault load so a removed store entry or provider failure surfaces
 immediately; caching the loaded key would hide that failure, and any real
 availability check on the OS store still has to call it.
 
+Each `(service, account)` pair is a single per-user credential-store entry and
+is not tied to a vault path. Use a unique pair per vault: two vaults sharing a
+pair share the master key, and rotating one replaces that entry so the other
+becomes undecryptable. Account names ending in `.bak` (case-insensitive) are
+reserved for rotation backups, and `:` is rejected in both identifiers
+because Windows maps the pair to `<service>:<account>`.
+
 `--export-key FILE` (or `ExportKey`) writes the raw 32-byte key to the
 user-chosen file with the same owner-only permissions (`0600` / user DACL),
 using exclusive create so an existing path is never overwritten. It never

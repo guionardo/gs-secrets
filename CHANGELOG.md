@@ -22,7 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Manager, or Linux/BSD Secret Service using a pure-Go keychain binding
   (`CGO_ENABLED=0`). Unavailable stores fail explicitly with no file fallback;
   rotation keeps `<account>.bak` for recovery via `RestoreBackup()`; the
-  default remains the file provider.
+  default remains the file provider. Use a unique `(service, account)` pair
+  per vault: sharing a pair shares the master key, and rotating one vault makes
+  the other undecryptable. `:` in either identifier is rejected (Windows maps
+  the pair to `<service>:<account>`), and `.bak` account suffixes
+  (case-insensitive) are reserved for rotation backups.
 - **Explicit master-key export/import** for backup, disaster recovery, and
   provider/machine migration: `secrets.ExportKey` / `secrets.ImportKey`,
   `secrets.NewFileKeyProvider`, and CLI `--export-key FILE` /

@@ -83,6 +83,11 @@ func newOSKeyProvider(store keychain.Store, service, account string) (*OSKeyProv
 	return &OSKeyProvider{store: store, service: service, account: account}, nil
 }
 
+// osKeyBackupSuffix is appended to the account name for rotation backups and
+// is rejected as a user-chosen account suffix to avoid overwriting another
+// vault's key.
+const osKeyBackupSuffix = ".bak"
+
 func validateOSKeyIdentifiers(service, account string) error {
 	if service == "" {
 		return errors.New("OS key provider: service must not be empty")
@@ -90,17 +95,27 @@ func validateOSKeyIdentifiers(service, account string) error {
 	if strings.IndexByte(service, 0) >= 0 || !utf8.ValidString(service) {
 		return errors.New("OS key provider: service must be valid UTF-8 without NUL bytes")
 	}
+	if strings.ContainsRune(service, ':') {
+		return errors.New(`OS key provider: service must not contain ':' (Windows maps service and account to "service:account")`)
+	}
 	if account == "" {
 		return errors.New("OS key provider: account must not be empty")
 	}
 	if strings.IndexByte(account, 0) >= 0 || !utf8.ValidString(account) {
 		return errors.New("OS key provider: account must be valid UTF-8 without NUL bytes")
 	}
+	if strings.ContainsRune(account, ':') {
+		return errors.New(`OS key provider: account must not contain ':' (Windows maps service and account to "service:account")`)
+	}
+	if len(account) >= len(osKeyBackupSuffix) &&
+		strings.EqualFold(account[len(account)-len(osKeyBackupSuffix):], osKeyBackupSuffix) {
+		return errors.New(`OS key provider: account must not end in ".bak" (reserved for rotation backups)`)
+	}
 	return nil
 }
 
 func (p *OSKeyProvider) backupAccount() string {
-	return p.account + ".bak"
+	return p.account + osKeyBackupSuffix
 }
 
 // Load reads the master key from the OS credential store. A missing entry

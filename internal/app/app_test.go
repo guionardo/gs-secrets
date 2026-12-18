@@ -226,6 +226,9 @@ func TestKeyProviderFlagErrors(t *testing.T) {
 		{"timeout with file", []string{"--key-timeout", "5s"}, "require --key-provider os"},
 		{"zero timeout", []string{"--key-provider", "os", "--key-account", "acct", "--key-timeout", "0s"}, "--key-timeout must be positive"},
 		{"negative timeout", []string{"--key-provider", "os", "--key-account", "acct", "--key-timeout", "-1s"}, "--key-timeout must be positive"},
+		{"reserved backup account", []string{"--key-provider", "os", "--key-account", "acct.bak"}, ".bak"},
+		{"colon in account", []string{"--key-provider", "os", "--key-account", "acct:one"}, "':'"},
+		{"colon in service", []string{"--key-provider", "os", "--key-account", "acct", "--key-service", "svc:one"}, "':'"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

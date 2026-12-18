@@ -83,6 +83,11 @@ func TestNewOSKeyProviderRejectsInvalidIdentifiers(t *testing.T) {
 		{"nul account", "gs-secrets-test", "vault\x00", "account"},
 		{"invalid utf8 service", "gs\xffsecrets", "vault", "service"},
 		{"invalid utf8 account", "gs-secrets-test", "vault\xff", "account"},
+		{"colon service", "gs:secrets", "vault", "':'"},
+		{"colon account", "gs-secrets-test", "vault:one", "':'"},
+		{"reserved backup account", "gs-secrets-test", "vault.bak", ".bak"},
+		{"reserved backup account uppercase", "gs-secrets-test", "vault.BAK", ".bak"},
+		{"reserved backup account alone", "gs-secrets-test", ".bak", ".bak"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
