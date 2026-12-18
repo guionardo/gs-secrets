@@ -30,11 +30,13 @@ func TestOSKeyProviderIntegration(t *testing.T) {
 	suffix := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
 	service := "gs-secrets-ci-test-" + suffix
 	account := "vault"
+	importedAccount := "vault-imported"
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cleanupCancel()
 		_ = store.Delete(cleanupCtx, service, account)
 		_ = store.Delete(cleanupCtx, service, account+".bak")
+		_ = store.Delete(cleanupCtx, service, importedAccount)
 	})
 
 	provider, err := newOSKeyProvider(store, service, account)
@@ -87,4 +89,22 @@ func TestOSKeyProviderIntegration(t *testing.T) {
 	assert.Equal(t, "value", value)
 	_, err = store.Get(context.Background(), service, account+".bak")
 	assert.ErrorIs(t, err, keychain.ErrNotFound, "failed rotation must clean up its backup")
+
+	// Export the key and import it into a fresh credential-store entry,
+	// simulating migration to another machine or store item.
+	exportPath := filepath.Join(t.TempDir(), "recovery.key")
+	require.NoError(t, ExportKey(provider, vaultFile, exportPath))
+	exported, err := os.ReadFile(exportPath) // #nosec G304 -- test temp export path
+	require.NoError(t, err)
+	assert.Equal(t, rotatedKey, exported)
+
+	importedProvider, err := newOSKeyProvider(store, service, importedAccount)
+	require.NoError(t, err)
+	require.NoError(t, ImportKey(importedProvider, vaultFile, exportPath))
+
+	migrated, err := New(vaultFile, WithKeyProvider(importedProvider))
+	require.NoError(t, err)
+	value, ok = migrated.Get("key")
+	assert.True(t, ok)
+	assert.Equal(t, "value", value)
 }
