@@ -3,9 +3,12 @@ package secrets_test
 import (
 	"crypto/rand"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -205,4 +208,77 @@ func TestKeyProviderKeyRemovedWhileOpen(t *testing.T) {
 	p.key = nil
 	_, _, err = s.GetE("k")
 	assert.ErrorIs(t, err, secrets.ErrMasterKeyMissing)
+}
+
+// delayedStoreProvider delays persisting a newly generated key, widening the
+// window where concurrent New calls can both observe ErrMasterKeyMissing.
+type delayedStoreProvider struct {
+	mu    sync.Mutex
+	key   []byte
+	delay time.Duration
+}
+
+func (p *delayedStoreProvider) Load() ([]byte, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.key == nil {
+		return nil, secrets.ErrMasterKeyMissing
+	}
+	return append([]byte(nil), p.key...), nil
+}
+
+func (p *delayedStoreProvider) Store(key []byte) error {
+	time.Sleep(p.delay)
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.key = append([]byte(nil), key...)
+	return nil
+}
+
+func (p *delayedStoreProvider) Rotate(func([]byte) error) ([]byte, error) {
+	return nil, errors.New("not implemented")
+}
+
+func TestConcurrentNewOnMissingVaultSharesOneKey(t *testing.T) {
+	vaultFile := filepath.Join(t.TempDir(), ".store")
+	p := &delayedStoreProvider{delay: 250 * time.Millisecond}
+
+	const callers = 2
+	ready := make(chan struct{}, callers)
+	start := make(chan struct{})
+	stores := make([]*secrets.Store, callers)
+	errs := make([]error, callers)
+	var wg sync.WaitGroup
+	for i := 0; i < callers; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			ready <- struct{}{}
+			<-start
+			stores[i], errs[i] = secrets.New(vaultFile, secrets.WithKeyProvider(p))
+		}(i)
+	}
+	for i := 0; i < callers; i++ {
+		<-ready
+	}
+	close(start)
+	wg.Wait()
+
+	for i := range errs {
+		require.NoError(t, errs[i], "New caller %d", i)
+	}
+
+	// Every returned Store must share the provider's key; otherwise one caller
+	// encrypts with a key the provider replaced and the vault becomes unreadable.
+	for i := 0; i < callers; i++ {
+		require.NoError(t, stores[i].Set(fmt.Sprintf("key%d", i), "value", 0))
+	}
+
+	reopened, err := secrets.New(vaultFile, secrets.WithKeyProvider(p))
+	require.NoError(t, err)
+	for i := 0; i < callers; i++ {
+		value, ok := reopened.Get(fmt.Sprintf("key%d", i))
+		assert.True(t, ok)
+		assert.Equal(t, "value", value)
+	}
 }

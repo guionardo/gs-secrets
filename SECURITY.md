@@ -111,7 +111,9 @@ encrypting data under a fresh, useless key.
   so an interrupted write never leaves a truncated file.
 - Operations are serialized across processes with an advisory exclusive
   lock on `<vault file>.lock` (private, like the vault), so concurrent
-  readers/writers never corrupt the vault or lose updates.
+  readers/writers never corrupt the vault or lose updates. `New` takes the
+  same lock while checking for a vault and loading or generating the master
+  key, so concurrent first opens share one key.
 - `gs-secrets --rekey` rotates the master key: the vault is re-encrypted
   with a fresh key and the key is replaced in the selected provider.
   - File provider: the previous key is kept as `.gs-secrets.key.bak` until

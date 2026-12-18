@@ -133,18 +133,29 @@ func New(storeFile string, opts ...Option) (*Store, error) {
 	if err := ensureDir(filepath.Dir(s.storeFile)); err != nil {
 		return nil, fmt.Errorf("vault directory: %w", err)
 	}
-	vaultExists := false
-	if _, err := os.Stat(s.storeFile); err == nil {
-		vaultExists = true
-	}
-	key, err := s.loadOrCreateKey(vaultExists)
-	if err != nil {
-		return nil, err
-	}
-	if vaultExists {
-		if err := hardenFile(s.storeFile); err != nil {
-			return nil, err
+	// Serialize key load/create with vault operations so concurrent first
+	// opens share one generated key; an existing vault never gets a new one.
+	var key []byte
+	if err := s.withFileLock(func() error {
+		vaultExists := false
+		if _, err := os.Stat(s.storeFile); err == nil {
+			vaultExists = true
 		}
+		var err error
+		key, err = s.loadOrCreateKey(vaultExists)
+		if err != nil {
+			return err
+		}
+		if vaultExists {
+			if err := hardenFile(s.storeFile); err != nil {
+				clear(key)
+				key = nil
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
 	s.key = key
 	return s, nil

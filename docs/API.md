@@ -228,9 +228,11 @@ do not log the returned string.
   truncated vault or rotated key file and an existing backup is never clobbered.
 - **Inter-process serialization**: every operation takes an advisory
   exclusive lock on `<vault file>.lock` for its read-modify-write cycle.
-  Concurrent processes see a consistent vault with no lost updates. The
-  lock file is private (0600 / user-restricted DACL). On platforms without
-  file locking (e.g. plan9) locking is a no-op.
+  `New` also holds the lock around the vault-existence check and master-key
+  load/generation, so concurrent first opens share one generated key and an
+  existing vault never gets a new one. Concurrent processes see a consistent
+  vault with no lost updates. The lock file is private (0600 / user-restricted
+  DACL). On platforms without file locking (e.g. plan9) locking is a no-op.
 - **Key rotation**: `Rekey()` (or `gs-secrets --rekey`) replaces the master
   key and re-encrypts the vault. The previous key is kept as
   `<key file>.bak` (file provider) or `<account>.bak` in the OS credential
