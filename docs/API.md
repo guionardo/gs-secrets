@@ -4,16 +4,16 @@ This document is the reference for teams integrating `gs-secrets` into their
 own software — as a Go library, or by driving the CLI from another language
 (e.g. Node.js, Python, shell).
 
-## Public Go API (`pkg/store`)
+## Public Go API (`pkg/secrets`)
 
 Stable, documented surface for opening, reading, writing, deleting, and
 listing secrets. Importable from any Go module; nothing under `internal/` is
 required.
 
 ```go
-import "github.com/guionardo/gs-secrets/pkg/store"
+import "github.com/guionardo/gs-secrets/pkg/secrets"
 
-s, err := store.New("/path/to/vault/.store") // creates the master key on first use
+s, err := secrets.New("/path/to/vault/.store") // creates the master key on first use
 if err != nil { /* vault unreadable or permissions cannot be enforced */ }
 
 err = s.Set(key, value, ttl) // ttl=0 means never expires
@@ -26,14 +26,46 @@ err = s.Rekey()              // rotate the master key in place
 
 | API | Behavior |
 | --- | --- |
-| `New(storeFile, ...Option)` | Opens (or creates) the vault, loads/generates the master key, hardens permissions, verifies vault/key decryption state. Fails with `ErrMasterKeyMissing` if the vault exists but the key file does not. |
-| `WithKeyFile(path)` | Overrides the key file location (default `<vault dir>/.gs-secrets.key`). |
+| `New(storeFile, ...Option)` | Opens (or creates) the vault, loads/generates the master key through the selected provider, hardens permissions, verifies vault/key decryption state. Fails with `ErrMasterKeyMissing` if the vault exists but the provider has no key. |
+| `WithKeyFile(path)` | Overrides the default file provider's key location (default `<vault dir>/.gs-secrets.key`). |
+| `WithKeyProvider(provider)` | Replaces the default file provider with a custom `KeyProvider`. Takes precedence over `WithKeyFile`; a nil provider makes `New` fail. |
 | `Get(key)` | Returns the value and whether it exists. Never errors on missing keys; suppresses vault access errors. |
 | `GetE(key)` | Like `Get` (`value, exists, err`) but reports vault access errors: lock acquisition, read, decrypt/decode, or a missing master key file. `exists=false, err=nil` when the key is absent or expired. Errors never contain stored values. |
 | `Set(key, value, ttl)` | Upserts a secret with optional expiry (millisecond precision). |
 | `Delete(key)` | Removes a key; deleting a missing key is not an error. |
 | `List()` | Sorted key names, never values. |
 | `Rekey()` | Rotates the master key and re-encrypts the vault. |
+
+### Pluggable key providers
+
+The master key is persisted by a `KeyProvider`. By default this is the
+built-in file provider described above; `WithKeyProvider` can substitute an
+OS keychain or another backend without changing the vault format:
+
+```go
+type KeyProvider interface {
+    Load() ([]byte, error)                              // ErrMasterKeyMissing if absent
+    Store(key []byte) error                             // atomically persist/replace
+    Rotate(apply func(newKey []byte) error) ([]byte, error) // transactional rotation
+}
+```
+
+Provider contract:
+
+- `Load` returns a 32-byte key or `ErrMasterKeyMissing`; it never generates
+  or stores one. `New` generates and stores a key only when the vault does
+  not exist. An existing vault with no stored key fails with
+  `ErrMasterKeyMissing` — a provider must never silently re-key it.
+- `Store` persists and replaces the key atomically.
+- `Rotate` generates a fresh 32-byte key, persists it, and calls `apply`
+  with it (the vault re-encryption). If `apply` fails, `Rotate` restores the
+  previous key and returns the error; otherwise it finalizes the rotation
+  and returns the new key.
+- Provider errors are returned to the caller. Implementations must never log
+  key material or include it in error messages.
+- Protection with a custom provider is only as strong as that provider. It
+  still does not protect against a process running as the same OS user if
+  that process can access the same key store.
 
 ### Versioning policy
 
@@ -141,7 +173,7 @@ do not log the returned string.
 ## Reference use case
 
 1. A Go program captures a token with a masked prompt (`--prompt` or
-   `golang.org/x/term`) and stores it through `pkg/store`.
+   `golang.org/x/term`) and stores it through `pkg/secrets`.
 2. A Node.js consumer invokes the binary with `--get`, captures stdout in
    memory, and uses the value without ever writing it to disk.
 3. The token never appears in process arguments, logs, or error output.

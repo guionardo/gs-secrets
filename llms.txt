@@ -44,7 +44,7 @@ file), `--verbose` (diagnostics to stderr).
 
 - `cmd/gs-secrets/` — thin entry point
 - `internal/app/` — CLI logic: flag parsing, command dispatch
-- `pkg/store/` — encrypted vault: AES-256-GCM, key-file management
+- `pkg/secrets/` — encrypted vault: AES-256-GCM, pluggable key providers (file default)
 
 ## Security model (summary)
 

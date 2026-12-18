@@ -32,11 +32,11 @@ code (Unix modes, Windows DACL) is exercised on every change.
 ```
 cmd/gs-secrets/       Thin entry point: parses args, delegates to internal/app
 internal/app/         CLI logic: flag parsing, command dispatch (Run)
-pkg/store/            Public library: encrypted vault, key-file management
+pkg/secrets/          Public library: encrypted vault, key providers
 ```
 
 - Business logic lives in `internal/`; `cmd/gs-secrets` stays thin.
-- The `pkg/store` package is a **public library** (importable from other
+- The `pkg/secrets` package is a **public library** (importable from other
   repositories) — its API must stay documented, tested, and backward
   compatible. Breaking changes require a major version bump.
 - The `app` package must remain testable: `Run(args, stdout, stderr)` never
@@ -54,10 +54,10 @@ pkg/store/            Public library: encrypted vault, key-file management
 
 ## Security-sensitive changes
 
-Crypto code lives in `pkg/store/store.go`. Changes to key handling,
-encryption, or file permissions must update [SECURITY.md](./SECURITY.md) and
-add tests for the failure modes (tampered vault, wrong key, missing key
-file).
+Crypto code lives in `pkg/secrets/store.go` and key provider code in
+`pkg/secrets/key.go`. Changes to key handling, encryption, or file permissions
+must update [SECURITY.md](./SECURITY.md) and add tests for the failure modes
+(tampered vault, wrong key, missing key file or provider key).
 
 ## Pull request process
 

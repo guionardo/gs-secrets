@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Pluggable master-key providers** in `pkg/secrets`: the `KeyProvider`
+  interface (`Load`, `Store`, transactional `Rotate`) with the existing file
+  provider as the default, and `WithKeyProvider` to select a custom backend.
+  Default behavior, key file format, `WithKeyFile`, locking, and rotation
+  backup/recovery are unchanged. An existing vault whose provider has no key
+  still fails with `ErrMasterKeyMissing` instead of generating a new key.
+
+### Changed
+
+- **Breaking: Go library package renamed** from `pkg/store` to `pkg/secrets`
+  (`github.com/guionardo/gs-secrets/pkg/secrets`). Update the import path;
+  exported names (`Store`, `New`, `WithKeyFile`, `DefaultStoreFile`,
+  errors) and all behavior are unchanged. Vault format, key file, and CLI
+  behavior are unaffected.
+
 ## [0.5.1] - 2026-10-03
 
 ### Fixed

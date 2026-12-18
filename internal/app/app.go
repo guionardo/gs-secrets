@@ -16,7 +16,7 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/guionardo/gs-secrets/pkg/store"
+	"github.com/guionardo/gs-secrets/pkg/secrets"
 )
 
 // version is the release version, injected at build time with
@@ -63,7 +63,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		return nil
 	}
 	if opts.storeFile == "" {
-		opts.storeFile, err = store.DefaultStoreFile()
+		opts.storeFile, err = secrets.DefaultStoreFile()
 		if err != nil {
 			return fmt.Errorf("resolve default vault path: %w", err)
 		}
@@ -79,11 +79,11 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		out = f
 	}
 
-	var storeOpts []store.Option
+	var storeOpts []secrets.Option
 	if opts.keyFile != "" {
-		storeOpts = append(storeOpts, store.WithKeyFile(opts.keyFile))
+		storeOpts = append(storeOpts, secrets.WithKeyFile(opts.keyFile))
 	}
-	s, err := store.New(opts.storeFile, storeOpts...)
+	s, err := secrets.New(opts.storeFile, storeOpts...)
 	if err != nil {
 		return err
 	}
@@ -91,7 +91,7 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 }
 
 // execute runs the selected command against the store.
-func execute(opts *options, s *store.Store, stdin io.Reader, out, stderr io.Writer) error {
+func execute(opts *options, s *secrets.Store, stdin io.Reader, out, stderr io.Writer) error {
 	switch opts.command {
 	case "set":
 		return executeSet(opts, s, stdin, stderr)
@@ -228,7 +228,7 @@ func parseSet(setArg string) (key, value string, fromStdin bool, err error) {
 
 // executeSet stores a secret, resolving the value from the inline flag,
 // stdin, or the masked prompt as selected during parsing.
-func executeSet(opts *options, s *store.Store, stdin io.Reader, stderr io.Writer) error {
+func executeSet(opts *options, s *secrets.Store, stdin io.Reader, stderr io.Writer) error {
 	value := opts.value
 	if opts.valueFromStdin {
 		v, err := readSecret(stdin, opts.prompt, stderr)

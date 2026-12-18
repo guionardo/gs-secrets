@@ -122,13 +122,13 @@ Node.js example) see [docs/API.md](docs/API.md).
 
 ## Using as a library
 
-The vault is also a public Go library (`pkg/store`), importable from other
+The vault is also a public Go library (`pkg/secrets`), importable from other
 projects and repositories:
 
 ```go
-import "github.com/guionardo/gs-secrets/pkg/store"
+import "github.com/guionardo/gs-secrets/pkg/secrets"
 
-s, err := store.New("/path/to/vault/.store") // generates the master key on first use
+s, err := secrets.New("/path/to/vault/.store") // generates the master key on first use
 if err != nil {
     log.Fatal(err)
 }
@@ -143,8 +143,11 @@ if err := s.Rekey(); err != nil { // rotate the master key
 ```
 
 All operations reload the vault file, so multiple processes share it safely.
-The full threat model in [SECURITY.md](./SECURITY.md) applies to library use
-too.
+The master key is persisted by a pluggable `secrets.KeyProvider`: the default
+file provider keeps the existing `.gs-secrets.key` behavior, and
+`secrets.WithKeyProvider` can plug in an OS keychain or other backend. See
+[docs/API.md](docs/API.md) for the provider contract. The full threat model
+in [SECURITY.md](./SECURITY.md) applies to library use too.
 
 ## How it works
 

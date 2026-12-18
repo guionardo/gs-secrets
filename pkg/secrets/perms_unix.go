@@ -1,6 +1,6 @@
 //go:build unix
 
-package store
+package secrets
 
 import (
 	"fmt"

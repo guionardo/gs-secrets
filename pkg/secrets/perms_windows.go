@@ -1,6 +1,6 @@
 //go:build windows
 
-package store
+package secrets
 
 import (
 	"encoding/binary"

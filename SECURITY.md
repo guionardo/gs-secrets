@@ -3,8 +3,12 @@
 ## Threat model
 
 `gs-secrets` is a poor-man's secret vault: **confidentiality rests on the
-operating system's file permissions**, not on a password or a remote
-key-management service.
+operating system's file permissions** (or on the custom key provider you
+select), not on a password or a remote key-management service. The default
+file provider stores the 32-byte master key in `.gs-secrets.key` beside the
+vault. Custom providers can change where the key lives, but do not protect
+against a process running as the same OS identity if that process can access
+the provider's key store.
 
 What the vault protects against:
 

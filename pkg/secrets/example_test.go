@@ -1,4 +1,4 @@
-package store_test
+package secrets_test
 
 import (
 	"fmt"
@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/guionardo/gs-secrets/pkg/store"
+	"github.com/guionardo/gs-secrets/pkg/secrets"
 )
 
 // Example demonstrates the public API of the store package: create a vault,
@@ -17,7 +17,7 @@ func Example() {
 		fmt.Println("tempdir:", err)
 		return
 	}
-	s, err := store.New(filepath.Join(dir, ".store"))
+	s, err := secrets.New(filepath.Join(dir, ".store"))
 	if err != nil {
 		fmt.Println("new:", err)
 		return
