@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-18
+
 ### Added
 
 - **Pluggable master-key providers** in `pkg/secrets`: the `KeyProvider`
@@ -209,6 +211,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initial release: `--set key=value [--ttl]` and `--get key` over an
   encrypted file vault, with machine-ID-derived key and AES-CTR encryption.
 
+[0.6.0]: https://github.com/guionardo/gs-secrets/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/guionardo/gs-secrets/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/guionardo/gs-secrets/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/guionardo/gs-secrets/compare/v0.3.0...v0.4.0
