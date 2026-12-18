@@ -177,7 +177,8 @@ on first use and never leaves the machine.
 ## Contributing
 
 See [CONTRIBUTING.md](./CONTRIBUTING.md) for the development workflow, lint
-and test commands, and the PR process.
+and test commands, and the PR process. Known risks and follow-up work are
+tracked in [docs/BACKLOG.md](./docs/BACKLOG.md).
 
 ## License
 
