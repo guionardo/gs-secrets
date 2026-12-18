@@ -16,15 +16,16 @@ git clone https://github.com/guionardo/gs-secrets.git
 cd gs-secrets
 
 make test    # go test -race -cover ./... (includes CLI integration tests)
-make lint    # golangci-lint run ./...
+make lint    # golangci-lint + gohawk (lifecycle/concurrency checks)
+make gohawk  # pinned gohawk run only
 make vet     # go vet ./...
 make build   # builds bin/gs-secrets with the current git version
 ```
 
 All checks must pass before a PR is merged. The CI pipeline
-(`.github/workflows/ci.yml`) runs test, lint, and a `govulncheck`
-vulnerability scan on every push and pull request — tests run on the
-**ubuntu, macOS, and Windows** runners, so platform-specific permission
+(`.github/workflows/ci.yml`) runs test, lint (golangci-lint and gohawk), and a
+`govulncheck` vulnerability scan on every push and pull request — tests run on
+the **ubuntu, macOS, and Windows** runners, so platform-specific permission
 code (Unix modes, Windows DACL) is exercised on every change.
 
 ## Project layout
@@ -45,8 +46,10 @@ pkg/secrets/          Public library: encrypted vault, key providers
 ## Code style
 
 - `gofmt -s` and `goimports` (module-local imports grouped last).
-- Lint clean with the project `.golangci.yml` — do not add bare `//nolint`;
-  if you must suppress a finding, justify it on the same line.
+- Lint clean with the project `.golangci.yml` and gohawk — do not add bare
+  `//nolint`; if you must suppress a finding, justify it on the same line.
+  Intentional gohawk findings use `//gohawk:ignore <analyzer> <reason>` on
+  the flagged line or the line above.
 - Doc comments on every exported identifier; comments explain *why*, not
   what the code already shows.
 - Tests use `testing` + `testify`, co-located with the code, `t.TempDir()`

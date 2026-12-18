@@ -22,11 +22,12 @@ jobs:
   test:
     name: Test
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # actions/setup-go@v7
         with:
-          go-version: '1.27'
+          go-version-file: go.mod
           cache: true
       - name: Test (race detector)
         run: go test -race ./...
@@ -35,6 +36,7 @@ jobs:
     name: Release ${{ github.ref_name }}
     needs: test
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7
         with:
@@ -42,7 +44,7 @@ jobs:
 
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # actions/setup-go@v7
         with:
-          go-version: '1.27'
+          go-version-file: go.mod
           cache: true
 
       - name: Run GoReleaser
@@ -58,6 +60,7 @@ jobs:
     name: Publish npm package
     needs: goreleaser
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # actions/checkout@v7
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # actions/setup-node@v7
