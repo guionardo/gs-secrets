@@ -114,17 +114,22 @@ backed by the host's credential vault:
 | Linux / BSD | freedesktop.org Secret Service over the session D-Bus |
 
 The constructor validates `service` and `account` (non-empty valid UTF-8,
-no NUL bytes), probes the OS store, and returns an error when the store is
-unavailable — unsupported platform, headless Linux without a Secret Service
-daemon, a locked store, user denial, or timeout. There is **no silent fallback
-to a key file**. Use a stable `(service, account)` pair per vault: the key is
-looked up by those names, and moving to another pair, provider, or machine
-does not bring the key with it. A vault is bound to the key stored by its
-provider; `New` fails with `ErrMasterKeyMissing` if the selected provider has
-no key. Use `ExportKey` from the old provider and `ImportKey` into the new
-provider (or the CLI `--export-key` / `--import-key` flags) for recovery and
-migration; `ImportKey` never overwrites an existing provider key and verifies
-the key against the vault when present.
+no NUL bytes or `:`; an account ending in `.bak`, case-insensitive, is
+rejected because that suffix is reserved for rotation backups), probes the OS
+store, and returns an error when the store is unavailable — unsupported
+platform, headless Linux without a Secret Service daemon, a locked store,
+user denial, or timeout. There is **no silent fallback to a key file**. Use a
+stable, unique `(service, account)` pair per vault: the key is looked up by
+those names, moving to another pair, provider, or machine does not bring the
+key with it, and the pair is not linked to the vault path. Two vaults sharing
+a pair share the master key; rotating one replaces that entry and makes the
+other vault undecryptable, and reuse across vault paths cannot be detected
+automatically. A vault is bound to the key stored by its provider; `New`
+fails with `ErrMasterKeyMissing` if the selected provider has no key. Use
+`ExportKey` from the old provider and `ImportKey` into the new provider (or
+the CLI `--export-key` / `--import-key` flags) for recovery and migration;
+`ImportKey` never overwrites an existing provider key and verifies the key
+against the vault when present.
 
 During `Rotate`, the previous key is stored under the same service with
 account `<account>.bak` until the vault re-encryption finishes. If the process
@@ -175,8 +180,11 @@ The CLI is designed to be driven from other processes:
   NAME` and optionally accepts `--key-service NAME` (default `gs-secrets`)
   and `--key-timeout DURATION` (positive, default `20s` per OS store
   operation); it uses the OS credential store and cannot be combined with
-  `--keyfile`. Provider startup failures are explicit and never fall back to a
-  file.
+  `--keyfile`. Use a unique `--key-account` per vault: two vaults sharing a
+  `(service, account)` pair share a key, and rotating one makes the other
+  undecryptable. `:` in either identifier and `.bak` account suffixes
+  (case-insensitive) are rejected. Provider startup failures are explicit and
+  never fall back to a file.
 - **Key export/import**: `--export-key FILE` writes the active provider's raw
   32-byte key to a new file for backup/migration, refuses to overwrite, and
   writes nothing to stdout or stderr (except a path-only `--verbose` line).

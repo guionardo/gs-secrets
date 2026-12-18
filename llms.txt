@@ -43,7 +43,9 @@ gs-secrets --delete github_token
 Common flags: `--store PATH` (vault file), `--keyfile PATH` (default file
 provider master key), `--key-provider os --key-account NAME [--key-service
 SERVICE] [--key-timeout DURATION]` (OS credential store key), `--verbose`
-(diagnostics to stderr).
+(diagnostics to stderr). Use a unique OS service/account pair per vault: two
+vaults sharing a pair share a key, and rotating one makes the other
+unreadable. `:` in identifiers and `.bak` account suffixes are rejected.
 
 ## Project layout
 

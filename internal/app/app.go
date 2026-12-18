@@ -236,6 +236,8 @@ Usage:
   Use --key-provider os --key-account ACCOUNT [--key-service SERVICE]
   [--key-timeout DURATION] to keep the master key in the OS credential
   store instead of a key file. The OS keychain timeout defaults to 20s.
+  Use a unique account per vault; account names ending in .bak and ':'
+  in either identifier are rejected.
   --export-key writes a raw 32-byte key file (refusing overwrite);
   --import-key imports one into the selected provider (refusing overwrite).
 
@@ -256,8 +258,8 @@ Flags:
 	fs.StringVar(&opts.storeFile, "store", "", "path to the secrets vault (default: <user config dir>/gs-secrets/.store)")
 	fs.StringVar(&opts.keyFile, "keyfile", "", "path to the master key file (default: <vault dir>/.gs-secrets.key)")
 	fs.StringVar(&opts.keyProvider, "key-provider", "file", "master key backend: file or os (OS credential store)")
-	fs.StringVar(&opts.keyService, "key-service", "gs-secrets", "OS credential store service name (with --key-provider os)")
-	fs.StringVar(&opts.keyAccount, "key-account", "", "OS credential store account name (required with --key-provider os)")
+	fs.StringVar(&opts.keyService, "key-service", "gs-secrets", "OS credential store service name (with --key-provider os; must not contain ':')")
+	fs.StringVar(&opts.keyAccount, "key-account", "", "OS credential store account name (required with --key-provider os; unique per vault, no ':' or .bak suffix)")
 	fs.DurationVar(&opts.keyTimeout, "key-timeout", 0, "OS credential store operation timeout (with --key-provider os; default 20s)")
 	fs.StringVar(&opts.outputFile, "output", "", "write command output to FILE instead of stdout")
 	fs.BoolVar(&opts.verbose, "verbose", false, "print progress messages to stderr")
