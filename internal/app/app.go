@@ -32,6 +32,12 @@ var ErrNoCommand = errors.New("no command specified: use --set, --get, --delete,
 // ErrMultipleCommands is returned when more than one command flag was given.
 var ErrMultipleCommands = errors.New("specify exactly one command: --set, --get, --delete, --list or --rekey")
 
+// newOSKeyProvider creates the OS credential-store provider for the CLI. It is
+// a package variable so tests can substitute an in-memory provider.
+var newOSKeyProvider = func(service, account string) (secrets.KeyProvider, error) {
+	return secrets.NewOSKeyProvider(service, account)
+}
+
 // options holds the parsed flags of a single invocation.
 type options struct {
 	command        string // set | get | delete | list | rekey
@@ -42,6 +48,9 @@ type options struct {
 	ttl            time.Duration
 	storeFile      string
 	keyFile        string
+	keyProvider    string
+	keyService     string
+	keyAccount     string
 	outputFile     string
 	verbose        bool
 	version        bool
@@ -79,15 +88,36 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 		out = f
 	}
 
-	var storeOpts []secrets.Option
-	if opts.keyFile != "" {
-		storeOpts = append(storeOpts, secrets.WithKeyFile(opts.keyFile))
+	storeOpts, err := buildStoreOptions(opts)
+	if err != nil {
+		return err
 	}
 	s, err := secrets.New(opts.storeFile, storeOpts...)
 	if err != nil {
 		return err
 	}
 	return execute(opts, s, stdin, out, stderr)
+}
+
+// buildStoreOptions selects the master key backend from the CLI flags. The
+// default remains the file provider; --key-provider os uses the OS credential
+// store and never falls back to a file.
+func buildStoreOptions(opts *options) ([]secrets.Option, error) {
+	switch opts.keyProvider {
+	case "", "file":
+		if opts.keyFile == "" {
+			return nil, nil
+		}
+		return []secrets.Option{secrets.WithKeyFile(opts.keyFile)}, nil
+	case "os":
+		provider, err := newOSKeyProvider(opts.keyService, opts.keyAccount)
+		if err != nil {
+			return nil, err
+		}
+		return []secrets.Option{secrets.WithKeyProvider(provider)}, nil
+	default:
+		return nil, fmt.Errorf("unknown key provider %q: use file or os", opts.keyProvider)
+	}
 }
 
 // execute runs the selected command against the store.
@@ -146,6 +176,9 @@ Usage:
   gs-secrets --rekey [--store PATH] [--keyfile PATH]
   gs-secrets --version
 
+  Use --key-provider os --key-account ACCOUNT [--key-service SERVICE] to keep
+  the master key in the OS credential store instead of a key file.
+
 Flags:
 `)
 		fs.PrintDefaults()
@@ -160,6 +193,9 @@ Flags:
 	fs.DurationVar(&opts.ttl, "ttl", 0, "time to live for a secret set with --set (e.g. 1h, 30m); 0 means never expire")
 	fs.StringVar(&opts.storeFile, "store", "", "path to the secrets vault (default: <user config dir>/gs-secrets/.store)")
 	fs.StringVar(&opts.keyFile, "keyfile", "", "path to the master key file (default: <vault dir>/.gs-secrets.key)")
+	fs.StringVar(&opts.keyProvider, "key-provider", "file", "master key backend: file or os (OS credential store)")
+	fs.StringVar(&opts.keyService, "key-service", "gs-secrets", "OS credential store service name (with --key-provider os)")
+	fs.StringVar(&opts.keyAccount, "key-account", "", "OS credential store account name (required with --key-provider os)")
 	fs.StringVar(&opts.outputFile, "output", "", "write command output to FILE instead of stdout")
 	fs.BoolVar(&opts.verbose, "verbose", false, "print progress messages to stderr")
 	if err := fs.Parse(args); err != nil {
@@ -167,6 +203,9 @@ Flags:
 	}
 	if opts.version {
 		return opts, nil
+	}
+	if err := validateKeyProviderFlags(opts, fs); err != nil {
+		return nil, err
 	}
 
 	var err error
@@ -198,6 +237,30 @@ Flags:
 		opts.command = "rekey"
 	}
 	return opts, nil
+}
+
+// validateKeyProviderFlags rejects contradictory master key provider flags so
+// a typo cannot silently fall back to the default file provider.
+func validateKeyProviderFlags(opts *options, fs *flag.FlagSet) error {
+	set := make(map[string]bool)
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	switch opts.keyProvider {
+	case "file":
+		if set["key-account"] || set["key-service"] {
+			return errors.New("--key-account and --key-service require --key-provider os")
+		}
+		return nil
+	case "os":
+		if opts.keyFile != "" {
+			return errors.New("--keyfile cannot be used with --key-provider os")
+		}
+		if opts.keyAccount == "" {
+			return errors.New("--key-provider os requires --key-account")
+		}
+		return nil
+	default:
+		return fmt.Errorf("unknown --key-provider %q: use file or os", opts.keyProvider)
+	}
 }
 
 // parseSet splits a --set argument into key and value. An empty --set

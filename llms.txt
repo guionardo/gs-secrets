@@ -37,21 +37,24 @@ gs-secrets --delete github_token
 - `gs-secrets --list` — list keys
 - `gs-secrets --version` — print version
 
-Common flags: `--store PATH` (vault file), `--keyfile PATH` (master key
-file), `--verbose` (diagnostics to stderr).
+Common flags: `--store PATH` (vault file), `--keyfile PATH` (default file
+provider master key), `--key-provider os --key-account NAME [--key-service
+SERVICE]` (OS credential store key), `--verbose` (diagnostics to stderr).
 
 ## Project layout
 
 - `cmd/gs-secrets/` — thin entry point
 - `internal/app/` — CLI logic: flag parsing, command dispatch
-- `pkg/secrets/` — encrypted vault: AES-256-GCM, pluggable key providers (file default)
+- `pkg/secrets/` — encrypted vault: AES-256-GCM, pluggable key providers (file default, OS credential store built in)
 
 ## Security model (summary)
 
-- AES-256-GCM authenticated encryption; random 32-byte key in
-  `.gs-secrets.key` (0600) beside the vault (0600), directory 0700.
-- Confidentiality rests on OS file permissions; backing up the key file is
-  required for recovery. See SECURITY.md.
+- AES-256-GCM authenticated encryption; random 32-byte key stored by the
+  selected provider: default `.gs-secrets.key` (0600) beside vault (0600),
+  directory 0700; optional OS credential store via `--key-provider os`.
+- Default confidentiality rests on OS file permissions; backing up the key
+  file is required for recovery. OS provider key loss also loses the vault.
+  See SECURITY.md.
 
 ## Build & test
 

@@ -15,6 +15,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Default behavior, key file format, `WithKeyFile`, locking, and rotation
   backup/recovery are unchanged. An existing vault whose provider has no key
   still fails with `ErrMasterKeyMissing` instead of generating a new key.
+- **Built-in OS credential-store key provider**:
+  `secrets.NewOSKeyProvider(service, account)` and the CLI flags
+  `--key-provider os`, `--key-account NAME`, `--key-service NAME` (default
+  `gs-secrets`) store the master key in macOS Keychain, Windows Credential
+  Manager, or Linux/BSD Secret Service using a pure-Go keychain binding
+  (`CGO_ENABLED=0`). Unavailable stores fail explicitly with no file fallback;
+  rotation keeps `<account>.bak` for recovery via `RestoreBackup()`; the
+  default remains the file provider. A vault stays bound to the provider that
+  stored its key; switching providers for an existing vault is not supported
+  yet (no key export/import).
 
 ### Changed
 

@@ -54,10 +54,12 @@ pkg/secrets/          Public library: encrypted vault, key providers
 
 ## Security-sensitive changes
 
-Crypto code lives in `pkg/secrets/store.go` and key provider code in
-`pkg/secrets/key.go`. Changes to key handling, encryption, or file permissions
-must update [SECURITY.md](./SECURITY.md) and add tests for the failure modes
-(tampered vault, wrong key, missing key file or provider key).
+Crypto code lives in `pkg/secrets/store.go`, key provider code in
+`pkg/secrets/key.go`, and the OS credential-store provider in
+`pkg/secrets/oskeyprovider.go`. Changes to key handling, encryption, or file
+permissions must update [SECURITY.md](./SECURITY.md) and add tests for the
+failure modes (tampered vault, wrong key, missing key file or provider key,
+unavailable OS store, rotation rollback/recovery).
 
 ## Pull request process
 

@@ -210,6 +210,31 @@ func TestParseErrors(t *testing.T) {
 	assert.NotEmpty(t, stderr)
 }
 
+func TestKeyProviderFlagErrors(t *testing.T) {
+	dir := t.TempDir()
+	base := []string{"--store", filepath.Join(dir, ".store"), "--set", "k=v"}
+	tests := []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"unknown provider", []string{"--key-provider", "vault"}, "unknown --key-provider"},
+		{"missing account", []string{"--key-provider", "os"}, "--key-account"},
+		{"keyfile conflict", []string{"--key-provider", "os", "--key-account", "acct", "--keyfile", filepath.Join(dir, "key")}, "--keyfile"},
+		{"account with file", []string{"--key-account", "acct"}, "require --key-provider os"},
+		{"service with file", []string{"--key-service", "svc"}, "require --key-provider os"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, _, err := runApp(t, "", append(append([]string{}, base...), tc.args...)...)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+	_, err := os.Stat(filepath.Join(dir, ".store"))
+	assert.True(t, os.IsNotExist(err), "invalid provider flags must not create a vault")
+}
+
 func TestUsageShownOnNoCommand(t *testing.T) {
 	dir := t.TempDir()
 	_, stderr, err := runApp(t, "", "--store", filepath.Join(dir, ".store"))

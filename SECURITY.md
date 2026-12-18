@@ -3,19 +3,21 @@
 ## Threat model
 
 `gs-secrets` is a poor-man's secret vault: **confidentiality rests on the
-operating system's file permissions** (or on the custom key provider you
-select), not on a password or a remote key-management service. The default
-file provider stores the 32-byte master key in `.gs-secrets.key` beside the
-vault. Custom providers can change where the key lives, but do not protect
-against a process running as the same OS identity if that process can access
-the provider's key store.
+selected key provider and the operating system's file/account permissions**,
+not on a password or a remote key-management service. The default file
+provider stores the 32-byte master key in `.gs-secrets.key` beside the vault.
+The built-in OS provider (`NewOSKeyProvider` / `--key-provider os`) keeps the
+key in macOS Keychain, Windows Credential Manager, or the Linux/BSD Secret
+Service instead. Neither protects against a process running as the same OS
+identity if that process can access the provider's key store.
 
 What the vault protects against:
 
-- A reader who can see the vault file but **not** the key file (e.g. an
-  accidental `cat ~/.config/gs-secrets/.store`, a backup that captured only
-  the vault, a shared-directory listing). The vault is AES-256-GCM encrypted;
-  without the 32-byte key it cannot be decrypted.
+- A reader who can see the vault file but **not** the key (e.g. an accidental
+  `cat ~/.config/gs-secrets/.store`, a backup that captured only the vault
+  directory with the file provider, a shared-directory listing). The vault is
+  AES-256-GCM encrypted; without the 32-byte key it cannot be decrypted. With
+  the OS provider, the key is not in the vault directory at all.
 - **Tampering**: GCM authenticates the ciphertext. Any modification of the
   vault file is detected and the read fails instead of returning corrupted
   secrets.
@@ -28,12 +30,24 @@ What the vault protects against:
 What it does **not** protect against:
 
 - Anyone who can read the key file (`.gs-secrets.key`) — or the whole config
-  directory. The key file is random and stored in plaintext by design;
-  copying both files decrypts everything.
-- Malware running as your user, which can read both files while you can.
+  directory when using the default file provider. The key file is random and
+  stored in plaintext by design; copying both files decrypts everything.
+- With the OS provider, another process or user session that can access the
+  same OS credential-store item (including malware running as your user).
+  Availability depends on the platform: locked/denied keychains and headless
+  Linux sessions without a running Secret Service daemon fail explicitly; the
+  provider never falls back to an unprotected key file. Vaults are bound to
+  the provider and `(service, account)` that stored their key; switching
+  providers for an existing vault is not supported yet (no key export/import),
+  and a missing key fails with `ErrMasterKeyMissing`.
+- Malware running as your user, which can read the key through whichever
+  provider is selected and read both the vault and key.
 - Physical theft of the machine while unlocked.
-- Key-file loss: without `.gs-secrets.key`, the vault is **unrecoverable**.
-  Back up the key file together with the vault, or re-create secrets.
+- Key loss: without the key file (file provider) or credential-store entry
+  (OS provider), the vault is **unrecoverable**. Back up the file-provider key
+  file together with the vault, or re-create secrets. The OS provider has no
+  cross-machine export yet and loses access if the OS credential store is
+  reset or the entry is deleted.
 
 ## Files and permissions
 
@@ -41,7 +55,15 @@ What it does **not** protect against:
 | --- | --- | --- |
 | `<user config dir>/gs-secrets/` | Unix `0700`; Windows DACL | Vault directory |
 | `<user config dir>/gs-secrets/.store` | Unix `0600`; Windows DACL | Encrypted vault |
-| `<user config dir>/gs-secrets/.gs-secrets.key` | Unix `0600`; Windows DACL | 32-byte AES-256 master key |
+| `<user config dir>/gs-secrets/.gs-secrets.key` | Unix `0600`; Windows DACL | 32-byte AES-256 master key (default file provider only) |
+
+With `--key-provider os` / `NewOSKeyProvider(service, account)`, no
+`.gs-secrets.key` file is created. The master key is a generic-password /
+generic-credential / Secret Service item under `(service, account)` and is
+protected by the OS credential store and the user's logged-in account
+(macOS Keychain item ACL, Windows DPAPI-backed Credential Manager, or the
+Secret Service collection). During rotation a backup item with account
+`<account>.bak` is kept until the vault is re-encrypted.
 
 ### Windows note
 
@@ -53,8 +75,9 @@ it no longer inherits from the parent directory. Files are verified against
 this policy on every open.
 
 The vault refuses to open with a newly generated key when the vault exists
-but the key file is missing, so a key-file loss surfaces as an error instead
-of silently encrypting data under a fresh, useless key.
+but the selected provider has no key (missing key file or missing OS
+credential-store item), so key loss surfaces as an error instead of silently
+encrypting data under a fresh, useless key.
 
 ## Encryption details
 
@@ -63,8 +86,10 @@ of silently encrypting data under a fresh, useless key.
 - Layout on disk: `GSSEC` magic, format version, cipher-suite id, then
   `nonce || ciphertext`. Files written by v0.1.0 (no header) are still
   readable and are upgraded to the header format on the next write.
-- Key: 32 random bytes from `crypto/rand`, generated on first use.
-- Key bytes are zeroed in memory when the master key is rotated (`--rekey`).
+- Key: 32 random bytes from `crypto/rand`, generated on first use and
+  persisted by the selected key provider (file by default, or OS credential
+  store). Key bytes are zeroed in memory when the master key is rotated
+  (`--rekey`), subject to Go runtime copies.
   A garbage-collection-based wipe is not possible in Go: a cleanup cannot
   reference the allocation it would wipe, and wiping dead memory via a raw
   address could corrupt a different allocation that reused the block.
@@ -77,16 +102,21 @@ of silently encrypting data under a fresh, useless key.
   lock on `<vault file>.lock` (private, like the vault), so concurrent
   readers/writers never corrupt the vault or lose updates.
 - `gs-secrets --rekey` rotates the master key: the vault is re-encrypted
-  with a fresh key and the key file is replaced. The previous key is kept
-  as `.gs-secrets.key.bak` until the rotation completes. If a rekey is
-  interrupted (e.g. power loss between the key-file swap and the vault
-  rewrite), restore the backup manually:
+  with a fresh key and the key is replaced in the selected provider.
+  - File provider: the previous key is kept as `.gs-secrets.key.bak` until
+    the rotation completes. If a rekey is interrupted (e.g. power loss between
+    the key-file swap and the vault rewrite), restore the backup manually:
 
-  ```sh
-  mv <vault dir>/.gs-secrets.key.bak <vault dir>/.gs-secrets.key
-  ```
+    ```sh
+    mv <vault dir>/.gs-secrets.key.bak <vault dir>/.gs-secrets.key
+    ```
 
-  Decryption errors hint at this recovery step when a backup is present.
+  - OS provider: the previous key is kept under account `<account>.bak`
+    until the rotation completes. If the re-encryption fails, the provider
+    restores the old key automatically; if an interruption left the backup
+    entry behind, `OSKeyProvider.RestoreBackup()` restores it.
+
+  Decryption errors hint at the recovery step when a backup is present.
 
 ## Secret handling in the CLI
 
@@ -101,8 +131,8 @@ of silently encrypting data under a fresh, useless key.
 
 ## Backup procedure
 
-Back up the key file **together with** the vault file, on media with
-equivalent access protection:
+With the default file provider, back up the key file **together with** the
+vault file, on media with equivalent access protection:
 
 | Path (default) | Required? |
 | --- | --- |
@@ -110,9 +140,12 @@ equivalent access protection:
 | `<user config dir>/gs-secrets/.store` | Required — holds the secrets |
 | `<user config dir>/gs-secrets/.store.lock` | No — recreated on demand |
 
-Losing only the key file means losing the vault. Rotating keys with
-`--rekey` does not invalidate an existing backup that contains the old key
-file version.
+With the OS provider, no key file exists; the key is held in the OS credential
+store. Back up the vault file, but note that the OS credential-store entry is
+not included in that backup and there is no portable key export yet. Losing
+only the key (file or credential-store entry) means losing the vault. Rotating
+keys with `--rekey` does not invalidate an existing backup that contains the
+old key version.
 
 ## Reporting a vulnerability
 

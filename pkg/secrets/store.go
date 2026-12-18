@@ -2,11 +2,12 @@
 //
 // The vault is a JSON map of secrets encrypted with AES-256-GCM, prefixed
 // with a small format header (see format.go). The encryption key is a
-// random 32-byte master key persisted by a KeyProvider; by default that is a
-// separate key file beside the vault. Security relies on the provider and OS
-// file permissions: anyone who can read the key file can decrypt the vault.
-// On Unix the key and vault files are forced to mode 0600; on Windows a
-// restrictive DACL is enforced instead (see perms_*.go).
+// random 32-byte master key persisted by a KeyProvider: by default a separate
+// key file beside the vault, or the OS credential store via
+// NewOSKeyProvider. Security relies on the provider and OS permissions: anyone
+// who can access the stored key can decrypt the vault. On Unix the key and
+// vault files are forced to mode 0600; on Windows a restrictive DACL is
+// enforced instead (see perms_*.go).
 //
 // This is a public library: other projects can import it and manage their
 // own vaults. A vault is created with New, which generates the master key
@@ -56,9 +57,9 @@ var (
 	// ErrCiphertextTooShort is returned when a vault blob is smaller than the
 	// GCM nonce size and cannot be a valid encryption result.
 	ErrCiphertextTooShort = errors.New("ciphertext too short")
-	// ErrMasterKeyMissing is returned when the vault exists but its master
-	// key file does not. The vault is unrecoverable without the key.
-	ErrMasterKeyMissing = errors.New("vault exists but master key file is missing")
+	// ErrMasterKeyMissing is returned when the vault exists but the selected
+	// key provider has no master key. The vault is unrecoverable without it.
+	ErrMasterKeyMissing = errors.New("vault exists but master key is missing")
 	// ErrNoVault is returned by Rekey when the vault file does not exist yet.
 	ErrNoVault = errors.New("no vault found; nothing to rekey")
 )
