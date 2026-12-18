@@ -68,7 +68,13 @@ generic-credential / Secret Service item under `(service, account)` and is
 protected by the OS credential store and the user's logged-in account
 (macOS Keychain item ACL, Windows DPAPI-backed Credential Manager, or the
 Secret Service collection). During rotation a backup item with account
-`<account>.bak` is kept until the vault is re-encrypted.
+`<account>.bak` is kept until the vault is re-encrypted. Each OS
+credential-store call, including the startup probe, is bounded by a
+per-operation timeout: 20s by default, or the positive value passed with
+`WithOSKeyTimeout` / `--key-timeout`. The provider is intentionally checked
+on every vault load so a removed store entry or provider failure surfaces
+immediately; caching the loaded key would hide that failure, and any real
+availability check on the OS store still has to call it.
 
 `--export-key FILE` (or `ExportKey`) writes the raw 32-byte key to the
 user-chosen file with the same owner-only permissions (`0600` / user DACL),

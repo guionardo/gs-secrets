@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -19,7 +20,7 @@ func TestRunExportImportKeyWithOSProvider(t *testing.T) {
 	t.Cleanup(func() { newOSKeyProvider = original })
 
 	first := &memoryProvider{}
-	newOSKeyProvider = func(service, account string) (secrets.KeyProvider, error) {
+	newOSKeyProvider = func(service, account string, timeout time.Duration) (secrets.KeyProvider, error) {
 		return first, nil
 	}
 	common := []string{
@@ -51,7 +52,7 @@ func TestRunExportImportKeyWithOSProvider(t *testing.T) {
 
 	// A fresh provider can import the recovery key and open the same vault.
 	second := &memoryProvider{}
-	newOSKeyProvider = func(service, account string) (secrets.KeyProvider, error) {
+	newOSKeyProvider = func(service, account string, timeout time.Duration) (secrets.KeyProvider, error) {
 		return second, nil
 	}
 	stdout, stderr, err = run("--import-key", backup)

@@ -78,10 +78,11 @@ gs-secrets --version
 ```
 
 Use `--key-provider os --key-account ACCOUNT` (optionally `--key-service
-SERVICE`, default `gs-secrets`) to keep the master key in the OS credential
-store — macOS Keychain, Windows Credential Manager, or Linux/BSD Secret
-Service — instead of a key file. The OS store is probed on startup and there is
-no silent fallback to a file. Provider selection is explicit per invocation.
+SERVICE`, default `gs-secrets`, and `--key-timeout DURATION`, default `20s`)
+to keep the master key in the OS credential store — macOS Keychain, Windows
+Credential Manager, or Linux/BSD Secret Service — instead of a key file. The
+OS store is probed on startup and there is no silent fallback to a file.
+Provider selection is explicit per invocation.
 
 For recovery or migration, `--export-key FILE` writes the raw 32-byte master
 key to a new file (atomic create, `0600`/user-DACL, never stdout, refuses to
@@ -118,6 +119,7 @@ value would be visible in the process argument list.
 | `--key-provider NAME` | Master key backend: `file` (default) or `os` (OS credential store). |
 | `--key-service NAME` | OS credential store service name for `--key-provider os`. Default: `gs-secrets`. |
 | `--key-account NAME` | OS credential store account name; required with `--key-provider os` and identifies which vault/key pair to use. |
+| `--key-timeout DURATION` | Per-operation OS credential-store timeout for `--key-provider os` (e.g. `5s`); must be positive. Default: `20s`. |
 | `--output FILE` | Write command output to FILE instead of stdout. |
 | `--verbose` | Print progress messages to stderr (never secret values). |
 | `--version` | Print the version and exit. |
@@ -183,7 +185,9 @@ file provider keeps the existing `.gs-secrets.key` behavior, and
 store, construct the built-in provider explicitly:
 
 ```go
-provider, err := secrets.NewOSKeyProvider("gs-secrets", "work-vault")
+provider, err := secrets.NewOSKeyProvider("gs-secrets", "work-vault") // default 20s per operation
+// Optional: cap each keychain operation, including the startup probe:
+// provider, err := secrets.NewOSKeyProvider("gs-secrets", "work-vault", secrets.WithOSKeyTimeout(5*time.Second))
 if err != nil {
     log.Fatal(err) // key store unavailable; no fallback to a key file
 }

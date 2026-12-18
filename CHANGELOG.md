@@ -32,6 +32,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and verify the key decrypts the vault before storing. Provider selection
   remains explicit per invocation; after migrating, the old key file or OS
   credential-store entry must be removed separately.
+- **Configurable OS keychain timeout** (#4): `NewOSKeyProvider` accepts
+  `WithOSKeyTimeout(duration)` (must be positive; default 20s) and the CLI
+  adds `--key-timeout DURATION` for `--key-provider os`. The timeout bounds
+  both the startup probe and every keychain operation. The per-load provider
+  check remains intentional so stored-key removal or provider failures are
+  not hidden by caching; rationale is documented in `SECURITY.md` and
+  `docs/API.md`.
 
 ### Changed
 

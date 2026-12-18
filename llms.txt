@@ -42,7 +42,8 @@ gs-secrets --delete github_token
 
 Common flags: `--store PATH` (vault file), `--keyfile PATH` (default file
 provider master key), `--key-provider os --key-account NAME [--key-service
-SERVICE]` (OS credential store key), `--verbose` (diagnostics to stderr).
+SERVICE] [--key-timeout DURATION]` (OS credential store key), `--verbose`
+(diagnostics to stderr).
 
 ## Project layout
 
