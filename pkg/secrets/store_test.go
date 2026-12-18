@@ -1,5 +1,5 @@
 //nolint:gosec // tests only read and write files inside t.TempDir()
-package store_test
+package secrets_test
 
 import (
 	"crypto/aes"
@@ -17,12 +17,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/guionardo/gs-secrets/pkg/store"
+	"github.com/guionardo/gs-secrets/pkg/secrets"
 )
 
-func newTestStore(t *testing.T) *store.Store {
+func newTestStore(t *testing.T) *secrets.Store {
 	t.Helper()
-	s, err := store.New(filepath.Join(t.TempDir(), ".store"))
+	s, err := secrets.New(filepath.Join(t.TempDir(), ".store"))
 	require.NoError(t, err)
 	return s
 }
@@ -53,7 +53,7 @@ func TestSetGetUpdateDelete(t *testing.T) {
 func TestSetEmptyKey(t *testing.T) {
 	s := newTestStore(t)
 	err := s.Set("  ", "value", 0)
-	assert.ErrorIs(t, err, store.ErrEmptyKey)
+	assert.ErrorIs(t, err, secrets.ErrEmptyKey)
 }
 
 func TestTTLExpiry(t *testing.T) {
@@ -107,7 +107,7 @@ func TestGetEExpiredKey(t *testing.T) {
 func TestGetETamperedVault(t *testing.T) {
 	dir := t.TempDir()
 	vaultFile := filepath.Join(dir, ".store")
-	s, err := store.New(vaultFile)
+	s, err := secrets.New(vaultFile)
 	require.NoError(t, err)
 	require.NoError(t, s.Set("key1", "value1", 0))
 
@@ -125,14 +125,14 @@ func TestGetETamperedVault(t *testing.T) {
 func TestGetEVaultWithoutKeyFile(t *testing.T) {
 	dir := t.TempDir()
 	vaultFile := filepath.Join(dir, ".store")
-	s, err := store.New(vaultFile)
+	s, err := secrets.New(vaultFile)
 	require.NoError(t, err)
 	require.NoError(t, s.Set("key1", "value1", 0))
 
 	require.NoError(t, os.Remove(filepath.Join(dir, ".gs-secrets.key")))
 
 	value, exists, err := s.GetE("key1")
-	assert.ErrorIs(t, err, store.ErrMasterKeyMissing)
+	assert.ErrorIs(t, err, secrets.ErrMasterKeyMissing)
 	assert.False(t, exists)
 	assert.Empty(t, value)
 }
@@ -168,7 +168,7 @@ func TestGetEReadPermissionFailure(t *testing.T) {
 func TestGetEErrorsDoNotLeakValues(t *testing.T) {
 	dir := t.TempDir()
 	vaultFile := filepath.Join(dir, ".store")
-	s, err := store.New(vaultFile)
+	s, err := secrets.New(vaultFile)
 	require.NoError(t, err)
 	require.NoError(t, s.Set("key1", "super-secret-value-42", 0))
 
@@ -185,7 +185,7 @@ func TestGetEErrorsDoNotLeakValues(t *testing.T) {
 func TestGetEDecodeErrorDoesNotLeak(t *testing.T) {
 	dir := t.TempDir()
 	vaultFile := filepath.Join(dir, ".store")
-	s, err := store.New(vaultFile)
+	s, err := secrets.New(vaultFile)
 	require.NoError(t, err)
 	require.NoError(t, s.Set("key1", "value1", 0))
 
@@ -216,7 +216,7 @@ func TestDroppedStoresDoNotCrashOnGC(t *testing.T) {
 	// per-key cleanup used to crash the process (unsafe.Slice on a nil
 	// pointer) whenever the garbage collector ran it.
 	for i := 0; i < 25; i++ {
-		s, err := store.New(filepath.Join(t.TempDir(), ".store"))
+		s, err := secrets.New(filepath.Join(t.TempDir(), ".store"))
 		require.NoError(t, err)
 		require.NoError(t, s.Set("k", "v", 0))
 	}
@@ -240,11 +240,11 @@ func TestPersistenceAcrossReopen(t *testing.T) {
 	dir := t.TempDir()
 	vaultFile := filepath.Join(dir, "sub", ".store")
 
-	s1, err := store.New(vaultFile)
+	s1, err := secrets.New(vaultFile)
 	require.NoError(t, err)
 	require.NoError(t, s1.Set("key1", "value1", 0))
 
-	s2, err := store.New(vaultFile)
+	s2, err := secrets.New(vaultFile)
 	require.NoError(t, err)
 	value, ok := s2.Get("key1")
 	assert.True(t, ok)
@@ -254,7 +254,7 @@ func TestPersistenceAcrossReopen(t *testing.T) {
 func TestTamperedVaultIsRejected(t *testing.T) {
 	dir := t.TempDir()
 	vaultFile := filepath.Join(dir, ".store")
-	s, err := store.New(vaultFile)
+	s, err := secrets.New(vaultFile)
 	require.NoError(t, err)
 	require.NoError(t, s.Set("key1", "value1", 0))
 
@@ -271,28 +271,28 @@ func TestTamperedVaultIsRejected(t *testing.T) {
 func TestVaultWithoutKeyFileIsRejected(t *testing.T) {
 	dir := t.TempDir()
 	vaultFile := filepath.Join(dir, ".store")
-	s, err := store.New(vaultFile)
+	s, err := secrets.New(vaultFile)
 	require.NoError(t, err)
 	require.NoError(t, s.Set("key1", "value1", 0))
 
 	require.NoError(t, os.Remove(filepath.Join(dir, ".gs-secrets.key")))
-	_, err = store.New(vaultFile)
-	assert.ErrorIs(t, err, store.ErrMasterKeyMissing)
+	_, err = secrets.New(vaultFile)
+	assert.ErrorIs(t, err, secrets.ErrMasterKeyMissing)
 }
 
 func TestWrongKeyCannotRead(t *testing.T) {
 	dir := t.TempDir()
 	vaultFile := filepath.Join(dir, ".store")
-	s, err := store.New(vaultFile)
+	s, err := secrets.New(vaultFile)
 	require.NoError(t, err)
 	require.NoError(t, s.Set("key1", "value1", 0))
 
 	otherDir := t.TempDir()
 	// Generate a key for the other store first, then try to open the vault
 	// with it: decryption must fail.
-	_, err = store.New(filepath.Join(otherDir, ".store"))
+	_, err = secrets.New(filepath.Join(otherDir, ".store"))
 	require.NoError(t, err)
-	s2, err := store.New(vaultFile, store.WithKeyFile(filepath.Join(otherDir, ".gs-secrets.key")))
+	s2, err := secrets.New(vaultFile, secrets.WithKeyFile(filepath.Join(otherDir, ".gs-secrets.key")))
 	require.NoError(t, err)
 	value, ok := s2.Get("key1")
 	assert.False(t, ok)
@@ -304,7 +304,7 @@ func TestKeyFilePermissions(t *testing.T) {
 		t.Skip("on Windows a user-restricted DACL is enforced instead of mode bits")
 	}
 	dir := t.TempDir()
-	_, err := store.New(filepath.Join(dir, ".store"))
+	_, err := secrets.New(filepath.Join(dir, ".store"))
 	require.NoError(t, err)
 	info, err := os.Stat(filepath.Join(dir, ".gs-secrets.key"))
 	require.NoError(t, err)
@@ -317,14 +317,14 @@ func TestNewHardensInsecurePermissions(t *testing.T) {
 	}
 	dir := t.TempDir()
 	vaultFile := filepath.Join(dir, ".store")
-	s, err := store.New(vaultFile)
+	s, err := secrets.New(vaultFile)
 	require.NoError(t, err)
 	require.NoError(t, s.Set("k", "v", 0))
 
 	// Simulate a file that lost its private mode (e.g. copied with a loose
 	// umask): reopening must harden it back to 0600 and still read it.
 	require.NoError(t, os.Chmod(vaultFile, 0o644))
-	s2, err := store.New(vaultFile)
+	s2, err := secrets.New(vaultFile)
 	require.NoError(t, err)
 	info, err := os.Stat(vaultFile)
 	require.NoError(t, err)
@@ -347,9 +347,9 @@ func TestLockFileCreatedAndPrivate(t *testing.T) {
 func TestConcurrentProcessAccess(t *testing.T) {
 	dir := t.TempDir()
 	vaultFile := filepath.Join(dir, ".store")
-	s1, err := store.New(vaultFile)
+	s1, err := secrets.New(vaultFile)
 	require.NoError(t, err)
-	s2, err := store.New(vaultFile)
+	s2, err := secrets.New(vaultFile)
 	require.NoError(t, err)
 
 	// Two Store instances (two open file descriptions) racing on the same
@@ -427,13 +427,13 @@ func TestVaultHasFormatHeader(t *testing.T) {
 func TestLegacyVaultFormatIsReadAndUpgraded(t *testing.T) {
 	dir := t.TempDir()
 	vaultFile := filepath.Join(dir, ".store")
-	s, err := store.New(vaultFile)
+	s, err := secrets.New(vaultFile)
 	require.NoError(t, err)
 
 	// Craft a pre-header vault: AES-256-GCM over JSON, no magic bytes.
 	key, err := os.ReadFile(filepath.Join(dir, ".gs-secrets.key"))
 	require.NoError(t, err)
-	plain, err := json.Marshal(map[string]store.Secret{"legacy": {Value: "old"}})
+	plain, err := json.Marshal(map[string]secrets.Secret{"legacy": {Value: "old"}})
 	require.NoError(t, err)
 	block, err := aes.NewCipher(key)
 	require.NoError(t, err)
@@ -463,7 +463,7 @@ func TestRekeyRotatesKeyAndKeepsSecrets(t *testing.T) {
 	dir := t.TempDir()
 	vaultFile := filepath.Join(dir, ".store")
 	keyFile := filepath.Join(dir, ".gs-secrets.key")
-	s, err := store.New(vaultFile)
+	s, err := secrets.New(vaultFile)
 	require.NoError(t, err)
 	require.NoError(t, s.Set("k", "v", 0))
 
@@ -485,7 +485,7 @@ func TestRekeyRotatesKeyAndKeepsSecrets(t *testing.T) {
 	// The old key must no longer decrypt the vault.
 	oldKeyFile := filepath.Join(dir, "old.key")
 	require.NoError(t, os.WriteFile(oldKeyFile, oldKey, 0o600))
-	sOld, err := store.New(vaultFile, store.WithKeyFile(oldKeyFile))
+	sOld, err := secrets.New(vaultFile, secrets.WithKeyFile(oldKeyFile))
 	require.NoError(t, err)
 	_, ok = sOld.Get("k")
 	assert.False(t, ok)
@@ -494,7 +494,7 @@ func TestRekeyRotatesKeyAndKeepsSecrets(t *testing.T) {
 func TestRekeyWithoutVault(t *testing.T) {
 	s := newTestStore(t)
 	err := s.Rekey()
-	assert.ErrorIs(t, err, store.ErrNoVault)
+	assert.ErrorIs(t, err, secrets.ErrNoVault)
 }
 
 func TestRekeyFailureKeepsOldKey(t *testing.T) {
@@ -505,7 +505,7 @@ func TestRekeyFailureKeepsOldKey(t *testing.T) {
 	keyDir := t.TempDir()
 	vaultFile := filepath.Join(dir, ".store")
 	keyFile := filepath.Join(keyDir, "key")
-	s, err := store.New(vaultFile, store.WithKeyFile(keyFile))
+	s, err := secrets.New(vaultFile, secrets.WithKeyFile(keyFile))
 	require.NoError(t, err)
 	require.NoError(t, s.Set("k", "v", 0))
 	oldKey, err := os.ReadFile(keyFile)
@@ -527,7 +527,7 @@ func TestInterruptedRekeyHintsRecovery(t *testing.T) {
 	dir := t.TempDir()
 	vaultFile := filepath.Join(dir, ".store")
 	keyFile := filepath.Join(dir, ".gs-secrets.key")
-	s, err := store.New(vaultFile)
+	s, err := secrets.New(vaultFile)
 	require.NoError(t, err)
 	require.NoError(t, s.Set("k", "v", 0))
 	oldKey, err := os.ReadFile(keyFile)
@@ -538,7 +538,7 @@ func TestInterruptedRekeyHintsRecovery(t *testing.T) {
 	require.NoError(t, os.WriteFile(keyFile+".bak", oldKey, 0o600))
 	require.NoError(t, os.WriteFile(keyFile, make([]byte, 32), 0o600))
 
-	s2, err := store.New(vaultFile)
+	s2, err := secrets.New(vaultFile)
 	require.NoError(t, err)
 	err = s2.Set("k", "v2", 0)
 	require.Error(t, err)

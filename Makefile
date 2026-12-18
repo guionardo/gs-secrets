@@ -1,8 +1,9 @@
 BINARY  := gs-secrets
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -ldflags "-X github.com/guionardo/gs-secrets/internal/app.version=$(VERSION)"
+GOHAWK_VERSION ?= v0.8.1
 
-.PHONY: build test vet lint fmt clean vulncheck snapshot release
+.PHONY: build test vet lint gohawk fmt clean vulncheck snapshot release
 
 build:
 	go build $(LDFLAGS) -o bin/$(BINARY) ./cmd/gs-secrets
@@ -15,6 +16,10 @@ vet:
 
 lint:
 	golangci-lint run ./...
+	$(MAKE) gohawk
+
+gohawk:
+	go run github.com/kojah/gohawk@$(GOHAWK_VERSION) ./...
 
 fmt:
 	gofmt -s -w .

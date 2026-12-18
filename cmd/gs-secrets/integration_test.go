@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/guionardo/gs-secrets/pkg/store"
+	"github.com/guionardo/gs-secrets/pkg/secrets"
 )
 
 // buildBinary compiles the gs-secrets CLI into a temp directory.
@@ -45,7 +45,7 @@ func TestGoWritesBinaryReads(t *testing.T) {
 	args := []string{"--store", filepath.Join(dir, ".store"), "--keyfile", filepath.Join(dir, "key")}
 
 	// A Go program writes a secret through the public API...
-	s, err := store.New(filepath.Join(dir, ".store"), store.WithKeyFile(filepath.Join(dir, "key")))
+	s, err := secrets.New(filepath.Join(dir, ".store"), secrets.WithKeyFile(filepath.Join(dir, "key")))
 	require.NoError(t, err)
 	require.NoError(t, s.Set("api_key", "secret-value", 24*time.Hour))
 
@@ -67,7 +67,7 @@ func TestBinaryWritesStdinGoReads(t *testing.T) {
 	assert.Empty(t, stdout)
 	assert.Empty(t, stderr)
 
-	s, err := store.New(filepath.Join(dir, ".store"), store.WithKeyFile(filepath.Join(dir, "key")))
+	s, err := secrets.New(filepath.Join(dir, ".store"), secrets.WithKeyFile(filepath.Join(dir, "key")))
 	require.NoError(t, err)
 	value, ok := s.Get("token")
 	assert.True(t, ok)
@@ -96,7 +96,7 @@ func TestBinarySetInlineGoReads(t *testing.T) {
 
 	require.NoError(t, runBinaryErr(t, bin, append(args, "--set", "k=inline-value")))
 
-	s, err := store.New(filepath.Join(dir, ".store"), store.WithKeyFile(filepath.Join(dir, "key")))
+	s, err := secrets.New(filepath.Join(dir, ".store"), secrets.WithKeyFile(filepath.Join(dir, "key")))
 	require.NoError(t, err)
 	value, ok := s.Get("k")
 	assert.True(t, ok)

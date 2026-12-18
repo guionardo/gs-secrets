@@ -16,15 +16,16 @@ git clone https://github.com/guionardo/gs-secrets.git
 cd gs-secrets
 
 make test    # go test -race -cover ./... (includes CLI integration tests)
-make lint    # golangci-lint run ./...
+make lint    # golangci-lint + gohawk (lifecycle/concurrency checks)
+make gohawk  # pinned gohawk run only
 make vet     # go vet ./...
 make build   # builds bin/gs-secrets with the current git version
 ```
 
 All checks must pass before a PR is merged. The CI pipeline
-(`.github/workflows/ci.yml`) runs test, lint, and a `govulncheck`
-vulnerability scan on every push and pull request — tests run on the
-**ubuntu, macOS, and Windows** runners, so platform-specific permission
+(`.github/workflows/ci.yml`) runs test, lint (golangci-lint and gohawk), and a
+`govulncheck` vulnerability scan on every push and pull request — tests run on
+the **ubuntu, macOS, and Windows** runners, so platform-specific permission
 code (Unix modes, Windows DACL) is exercised on every change.
 
 ## Project layout
@@ -32,11 +33,11 @@ code (Unix modes, Windows DACL) is exercised on every change.
 ```
 cmd/gs-secrets/       Thin entry point: parses args, delegates to internal/app
 internal/app/         CLI logic: flag parsing, command dispatch (Run)
-pkg/store/            Public library: encrypted vault, key-file management
+pkg/secrets/          Public library: encrypted vault, key providers
 ```
 
 - Business logic lives in `internal/`; `cmd/gs-secrets` stays thin.
-- The `pkg/store` package is a **public library** (importable from other
+- The `pkg/secrets` package is a **public library** (importable from other
   repositories) — its API must stay documented, tested, and backward
   compatible. Breaking changes require a major version bump.
 - The `app` package must remain testable: `Run(args, stdout, stderr)` never
@@ -45,8 +46,10 @@ pkg/store/            Public library: encrypted vault, key-file management
 ## Code style
 
 - `gofmt -s` and `goimports` (module-local imports grouped last).
-- Lint clean with the project `.golangci.yml` — do not add bare `//nolint`;
-  if you must suppress a finding, justify it on the same line.
+- Lint clean with the project `.golangci.yml` and gohawk — do not add bare
+  `//nolint`; if you must suppress a finding, justify it on the same line.
+  Intentional gohawk findings use `//gohawk:ignore <analyzer> <reason>` on
+  the flagged line or the line above.
 - Doc comments on every exported identifier; comments explain *why*, not
   what the code already shows.
 - Tests use `testing` + `testify`, co-located with the code, `t.TempDir()`
@@ -54,10 +57,25 @@ pkg/store/            Public library: encrypted vault, key-file management
 
 ## Security-sensitive changes
 
-Crypto code lives in `pkg/store/store.go`. Changes to key handling,
-encryption, or file permissions must update [SECURITY.md](./SECURITY.md) and
-add tests for the failure modes (tampered vault, wrong key, missing key
-file).
+Crypto code lives in `pkg/secrets/store.go`, key provider code in
+`pkg/secrets/key.go`, and the OS credential-store provider in
+`pkg/secrets/oskeyprovider.go`. Changes to key handling, encryption, or file
+permissions must update [SECURITY.md](./SECURITY.md) and add tests for the
+failure modes (tampered vault, wrong key, missing key file or provider key,
+unavailable OS store, rotation rollback/recovery, key export refusing
+overwrite, import refusing existing keys/wrong keys).
+
+The OS provider integration test is opt-in because it touches the host
+credential store and ordinary `go test` blocks real keychain access:
+
+```sh
+GS_SECRETS_KEYCHAIN_INTEGRATION=1 go test -count=1 -run '^TestOSKeyProviderIntegration$' -v ./pkg/secrets
+```
+
+CI runs it on macOS and Windows directly. On Linux it runs inside
+`dbus-run-session` with an unlocked `gnome-keyring-daemon --unlock
+--components=secrets`. A headless Linux host without a Secret Service daemon
+cannot run it.
 
 ## Pull request process
 

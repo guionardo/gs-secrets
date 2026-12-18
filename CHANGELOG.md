@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Pluggable master-key providers** in `pkg/secrets`: the `KeyProvider`
+  interface (`Load`, `Store`, transactional `Rotate`) with the existing file
+  provider as the default, and `WithKeyProvider` to select a custom backend.
+  Default behavior, key file format, `WithKeyFile`, locking, and rotation
+  backup/recovery are unchanged. An existing vault whose provider has no key
+  still fails with `ErrMasterKeyMissing` instead of generating a new key.
+- **Built-in OS credential-store key provider**:
+  `secrets.NewOSKeyProvider(service, account)` and the CLI flags
+  `--key-provider os`, `--key-account NAME`, `--key-service NAME` (default
+  `gs-secrets`) store the master key in macOS Keychain, Windows Credential
+  Manager, or Linux/BSD Secret Service using a pure-Go keychain binding
+  (`CGO_ENABLED=0`). Unavailable stores fail explicitly with no file fallback;
+  rotation keeps `<account>.bak` for recovery via `RestoreBackup()`; the
+  default remains the file provider.
+- **Explicit master-key export/import** for backup, disaster recovery, and
+  provider/machine migration: `secrets.ExportKey` / `secrets.ImportKey`,
+  `secrets.NewFileKeyProvider`, and CLI `--export-key FILE` /
+  `--import-key FILE`. Exports write the raw 32-byte key file with
+  owner-only permissions via exclusive create (refusing overwrite, never
+  printing key material); imports refuse to replace an existing provider key
+  and verify the key decrypts the vault before storing. Provider selection
+  remains explicit per invocation; after migrating, the old key file or OS
+  credential-store entry must be removed separately.
+
+### Changed
+
+- **Breaking: Go library package renamed** from `pkg/store` to `pkg/secrets`
+  (`github.com/guionardo/gs-secrets/pkg/secrets`). Update the import path;
+  exported names (`Store`, `New`, `WithKeyFile`, `DefaultStoreFile`,
+  errors) and all behavior are unchanged. Vault format, key file, and CLI
+  behavior are unaffected.
+
 ## [0.5.1] - 2026-10-03
 
 ### Fixed

@@ -1,11 +1,13 @@
-// Package store implements an encrypted, file-backed secret vault.
+// Package secrets implements an encrypted, file-backed secret vault.
 //
 // The vault is a JSON map of secrets encrypted with AES-256-GCM, prefixed
 // with a small format header (see format.go). The encryption key is a
-// random 32-byte master key stored in a separate key file beside the vault.
-// Security relies on OS file permissions: anyone who can read the key file
-// can decrypt the vault. On Unix the key and vault files are forced to mode
-// 0600; on Windows a restrictive DACL is enforced instead (see perms_*.go).
+// random 32-byte master key persisted by a KeyProvider: by default a separate
+// key file beside the vault, or the OS credential store via
+// NewOSKeyProvider. Security relies on the provider and OS permissions: anyone
+// who can access the stored key can decrypt the vault. On Unix the key and
+// vault files are forced to mode 0600; on Windows a restrictive DACL is
+// enforced instead (see perms_*.go).
 //
 // This is a public library: other projects can import it and manage their
 // own vaults. A vault is created with New, which generates the master key
@@ -14,7 +16,7 @@
 //
 // Example:
 //
-//	s, err := store.New("/path/to/vault/.store")
+//	s, err := secrets.New("/path/to/vault/.store")
 //	if err != nil {
 //		log.Fatal(err)
 //	}
@@ -30,7 +32,7 @@
 // The vault file format is versioned ("GSSEC" header) and the master key can
 // be rotated with Rekey; see SECURITY.md in the repository root for the
 // threat model.
-package store
+package secrets
 
 import (
 	"crypto/aes"
@@ -55,9 +57,9 @@ var (
 	// ErrCiphertextTooShort is returned when a vault blob is smaller than the
 	// GCM nonce size and cannot be a valid encryption result.
 	ErrCiphertextTooShort = errors.New("ciphertext too short")
-	// ErrMasterKeyMissing is returned when the vault exists but its master
-	// key file does not. The vault is unrecoverable without the key.
-	ErrMasterKeyMissing = errors.New("vault exists but master key file is missing")
+	// ErrMasterKeyMissing is returned when the vault exists but the selected
+	// key provider has no master key. The vault is unrecoverable without it.
+	ErrMasterKeyMissing = errors.New("vault exists but master key is missing")
 	// ErrNoVault is returned by Rekey when the vault file does not exist yet.
 	ErrNoVault = errors.New("no vault found; nothing to rekey")
 )
@@ -72,33 +74,45 @@ type Secret struct {
 // Access is also serialized across processes with an advisory file lock on
 // <vault file>.lock (see lock.go).
 type Store struct {
-	mu        sync.RWMutex
-	storeFile string
-	lockFile  string
-	keyFile   string
-	key       []byte
-	secrets   map[string]Secret
+	mu          sync.RWMutex
+	storeFile   string
+	lockFile    string
+	keyFile     string
+	keyProvider KeyProvider
+	providerSet bool
+	key         []byte
+	secrets     map[string]Secret
 }
 
 // Option configures a Store. Use WithKeyFile to override the default
-// key file location.
+// key file location, or WithKeyProvider to replace the file provider.
 type Option func(*Store)
 
-// WithKeyFile sets the path of the master key file. The default is
-// <vault dir>/.gs-secrets.key.
+// WithKeyFile sets the path of the default file-based master key provider.
+// The default is <vault dir>/.gs-secrets.key.
 func WithKeyFile(keyFile string) Option {
 	return func(s *Store) {
 		s.keyFile = keyFile
 	}
 }
 
+// WithKeyProvider selects the KeyProvider that persists the master key
+// instead of the default file provider. A nil provider makes New fail.
+func WithKeyProvider(provider KeyProvider) Option {
+	return func(s *Store) {
+		s.keyProvider = provider
+		s.providerSet = true
+	}
+}
+
 // New creates a Store backed by storeFile and loads (or, on first use,
-// generates) the master key. The key file defaults to
-// <vault dir>/.gs-secrets.key unless overridden with WithKeyFile.
+// generates) the master key through the selected KeyProvider. The default
+// provider is file-based with key file <vault dir>/.gs-secrets.key unless
+// overridden with WithKeyFile or WithKeyProvider.
 //
-// New fails with ErrMasterKeyMissing when the vault exists but no key file
-// does, to avoid silently re-keying (and losing access to) existing data.
-// Existing vault, key, and directory permissions are hardened on open.
+// New fails with ErrMasterKeyMissing when the vault exists but the provider
+// has no key, to avoid silently re-keying (and losing access to) existing
+// data. Existing vault, key, and directory permissions are hardened on open.
 func New(storeFile string, opts ...Option) (*Store, error) {
 	s := &Store{
 		storeFile: storeFile,
@@ -109,23 +123,58 @@ func New(storeFile string, opts ...Option) (*Store, error) {
 	for _, opt := range opts {
 		opt(s)
 	}
+	if s.providerSet {
+		if s.keyProvider == nil {
+			return nil, errors.New("key provider is nil")
+		}
+	} else {
+		s.keyProvider = newFileKeyProvider(s.keyFile)
+	}
 	if err := ensureDir(filepath.Dir(s.storeFile)); err != nil {
 		return nil, fmt.Errorf("vault directory: %w", err)
 	}
+	vaultExists := false
 	if _, err := os.Stat(s.storeFile); err == nil {
-		if _, err := os.Stat(s.keyFile); errors.Is(err, fs.ErrNotExist) {
-			return nil, ErrMasterKeyMissing
-		}
+		vaultExists = true
+	}
+	key, err := s.loadOrCreateKey(vaultExists)
+	if err != nil {
+		return nil, err
+	}
+	if vaultExists {
 		if err := hardenFile(s.storeFile); err != nil {
 			return nil, err
 		}
 	}
-	key, err := loadKey(s.keyFile)
-	if err != nil {
-		return nil, fmt.Errorf("load master key: %w", err)
-	}
 	s.key = key
 	return s, nil
+}
+
+// loadOrCreateKey enforces that an existing vault never gets a fresh key: it
+// only generates and stores one when no vault exists yet.
+func (s *Store) loadOrCreateKey(vaultExists bool) ([]byte, error) {
+	key, err := s.keyProvider.Load()
+	if err == nil {
+		if len(key) != keySize {
+			return nil, fmt.Errorf("load master key: expected %d bytes, got %d", keySize, len(key))
+		}
+		return key, nil
+	}
+	if !errors.Is(err, ErrMasterKeyMissing) {
+		return nil, fmt.Errorf("load master key: %w", err)
+	}
+	if vaultExists {
+		return nil, ErrMasterKeyMissing
+	}
+	key, err = newRandomKey()
+	if err != nil {
+		return nil, fmt.Errorf("load master key: generate master key: %w", err)
+	}
+	if err := s.keyProvider.Store(key); err != nil {
+		clear(key)
+		return nil, fmt.Errorf("load master key: %w", err)
+	}
+	return key, nil
 }
 
 // VaultFile returns the absolute path of the vault file.
@@ -133,7 +182,8 @@ func (s *Store) VaultFile() string {
 	return s.storeFile
 }
 
-// KeyFile returns the absolute path of the master key file.
+// KeyFile returns the configured path of the file provider's master key
+// file. It is not used when a custom KeyProvider is selected.
 func (s *Store) KeyFile() string {
 	return s.keyFile
 }
@@ -239,12 +289,13 @@ func (s *Store) List() []string {
 	return keys
 }
 
-// Rekey rotates the master key: a fresh random key is generated, the vault
-// is re-encrypted with it, and the key file is replaced. The previous key is
-// kept in <key file>.bak until the rotation completes, so an interrupted
-// rekey can be recovered by restoring the backup next to the key file.
+// Rekey rotates the master key through the KeyProvider: a fresh random key is
+// generated, the vault is re-encrypted with it, and the provider's rotation
+// is committed. The file provider keeps the previous key as
+// <key file>.bak until the rotation completes, so an interrupted rekey can
+// be recovered by restoring the backup.
 //
-// On failure before the vault is re-encrypted, the old key file is restored
+// On failure before the vault is re-encrypted, the old key is restored
 // automatically.
 func (s *Store) Rekey() error {
 	s.mu.Lock()
@@ -260,32 +311,15 @@ func (s *Store) Rekey() error {
 			return fmt.Errorf("read vault before rekey: %w", err)
 		}
 		oldKey := s.key
-		newKey, err := newRandomKey()
+		newKey, err := s.keyProvider.Rotate(func(newKey []byte) error {
+			s.key = newKey
+			return s.save()
+		})
 		if err != nil {
-			return fmt.Errorf("generate new master key: %w", err)
-		}
-
-		// Stage 1: persist the backup of the old key, then replace the key file.
-		if err := writeFileAtomic(s.keyFile+".bak", oldKey); err != nil {
-			return fmt.Errorf("backup old master key: %w", err)
-		}
-		if err := hardenFile(s.keyFile + ".bak"); err != nil {
-			return fmt.Errorf("harden key backup: %w", err)
-		}
-		if err := writeFileAtomic(s.keyFile, newKey); err != nil {
-			return fmt.Errorf("write new master key: %w", err)
-		}
-		// Stage 2: re-encrypt the vault with the new key. On failure, restore
-		// the old key so the old vault stays readable.
-		s.key = newKey
-		if err := s.save(); err != nil {
 			s.key = oldKey
-			_ = writeFileAtomic(s.keyFile, oldKey)
-			return fmt.Errorf("re-encrypt vault: %w", err)
+			return err
 		}
-		// Stage 3: rotation is complete; drop the backup and wipe the old key
-		// from memory.
-		_ = os.Remove(s.keyFile + ".bak")
+		s.key = newKey
 		clear(oldKey)
 		return nil
 	})
@@ -297,8 +331,8 @@ func (s *Store) Rekey() error {
 // as the legacy pre-header layout and upgraded on the next save.
 func (s *Store) load() error {
 	if _, err := os.Stat(s.storeFile); err == nil {
-		if _, err := os.Stat(s.keyFile); errors.Is(err, fs.ErrNotExist) {
-			return ErrMasterKeyMissing
+		if _, err := s.keyProvider.Load(); err != nil {
+			return err
 		}
 	}
 	content, err := os.ReadFile(s.storeFile) // #nosec G304 -- path comes from --store flag or the default config dir
@@ -329,12 +363,11 @@ func (s *Store) load() error {
 	return nil
 }
 
-// recoveryHint augments a decryption failure with a recovery pointer when a
-// rekey backup exists, since an interrupted Rekey is the usual cause.
+// recoveryHint augments a decryption failure with a recovery pointer when the
+// selected provider offers one, since an interrupted rekey is the usual cause.
 func (s *Store) recoveryHint(err error) error {
-	if _, statErr := os.Stat(s.keyFile + ".bak"); statErr == nil {
-		return fmt.Errorf("%w: an interrupted rekey may have replaced the key; restore the backup with: mv %s %s",
-			err, s.keyFile+".bak", s.keyFile)
+	if h, ok := s.keyProvider.(interface{ recoveryHint(error) error }); ok {
+		return h.recoveryHint(err)
 	}
 	return err
 }

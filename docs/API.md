@@ -4,16 +4,16 @@ This document is the reference for teams integrating `gs-secrets` into their
 own software — as a Go library, or by driving the CLI from another language
 (e.g. Node.js, Python, shell).
 
-## Public Go API (`pkg/store`)
+## Public Go API (`pkg/secrets`)
 
 Stable, documented surface for opening, reading, writing, deleting, and
 listing secrets. Importable from any Go module; nothing under `internal/` is
 required.
 
 ```go
-import "github.com/guionardo/gs-secrets/pkg/store"
+import "github.com/guionardo/gs-secrets/pkg/secrets"
 
-s, err := store.New("/path/to/vault/.store") // creates the master key on first use
+s, err := secrets.New("/path/to/vault/.store") // creates the master key on first use
 if err != nil { /* vault unreadable or permissions cannot be enforced */ }
 
 err = s.Set(key, value, ttl) // ttl=0 means never expires
@@ -26,14 +26,113 @@ err = s.Rekey()              // rotate the master key in place
 
 | API | Behavior |
 | --- | --- |
-| `New(storeFile, ...Option)` | Opens (or creates) the vault, loads/generates the master key, hardens permissions, verifies vault/key decryption state. Fails with `ErrMasterKeyMissing` if the vault exists but the key file does not. |
-| `WithKeyFile(path)` | Overrides the key file location (default `<vault dir>/.gs-secrets.key`). |
+| `New(storeFile, ...Option)` | Opens (or creates) the vault, loads/generates the master key through the selected provider, hardens permissions, verifies vault/key decryption state. Fails with `ErrMasterKeyMissing` if the vault exists but the provider has no key. |
+| `WithKeyFile(path)` | Overrides the default file provider's key location (default `<vault dir>/.gs-secrets.key`). |
+| `WithKeyProvider(provider)` | Replaces the default file provider with a custom or built-in `KeyProvider` (e.g. `NewOSKeyProvider`). Takes precedence over `WithKeyFile`; a nil provider makes `New` fail. |
+| `NewOSKeyProvider(service, account)` | Built-in provider storing the master key in the OS credential store. Fails with an explicit error if the store is unavailable; never falls back to a key file. |
+| `NewFileKeyProvider(path)` | Built-in provider storing a raw 32-byte key at `path` (the default provider). Useful with `WithKeyProvider`, `ExportKey`, and `ImportKey`. |
+| `ExportKey(provider, vaultFile, path)` | Writes the provider's master key to a new raw 32-byte key file (`0600`/user DACL, atomic create, refuses overwrite). Verifies the key decrypts `vaultFile` when it exists; pass `""` to skip. Key material is never returned or printed. |
+| `ImportKey(provider, vaultFile, keyPath)` | Reads a raw 32-byte key file and stores it in `provider`. Refuses to replace an existing provider key; verifies the key decrypts `vaultFile` when it exists before storing. A missing vault allows pre-provisioning. |
 | `Get(key)` | Returns the value and whether it exists. Never errors on missing keys; suppresses vault access errors. |
 | `GetE(key)` | Like `Get` (`value, exists, err`) but reports vault access errors: lock acquisition, read, decrypt/decode, or a missing master key file. `exists=false, err=nil` when the key is absent or expired. Errors never contain stored values. |
 | `Set(key, value, ttl)` | Upserts a secret with optional expiry (millisecond precision). |
 | `Delete(key)` | Removes a key; deleting a missing key is not an error. |
 | `List()` | Sorted key names, never values. |
 | `Rekey()` | Rotates the master key and re-encrypts the vault. |
+
+### Pluggable key providers
+
+The master key is persisted by a `KeyProvider`. By default this is the
+built-in file provider described above; `NewOSKeyProvider` provides an
+OS-credential-store backend, and `WithKeyProvider` can substitute that or a
+custom backend without changing the vault format:
+
+```go
+type KeyProvider interface {
+    Load() ([]byte, error)                              // ErrMasterKeyMissing if absent
+    Store(key []byte) error                             // atomically persist/replace
+    Rotate(apply func(newKey []byte) error) ([]byte, error) // transactional rotation
+}
+```
+
+Provider contract:
+
+- `Load` returns a 32-byte key or `ErrMasterKeyMissing`; it never generates
+  or stores one. `New` generates and stores a key only when the vault does
+  not exist. An existing vault with no stored key fails with
+  `ErrMasterKeyMissing` — a provider must never silently re-key it.
+- `Store` persists and replaces the key atomically.
+- `Rotate` generates a fresh 32-byte key, persists it, and calls `apply`
+  with it (the vault re-encryption). If `apply` fails, `Rotate` restores the
+  previous key and returns the error; otherwise it finalizes the rotation
+  and returns the new key.
+- Provider errors are returned to the caller. Implementations must never log
+  key material or include it in error messages.
+- Protection with a custom provider is only as strong as that provider. It
+  still does not protect against a process running as the same OS user if
+  that process can access the same key store.
+
+### Backup, recovery, and migration
+
+`ExportKey(provider, vaultFile, path)` writes the raw 32-byte master key to a
+new file with owner-only permissions, refusing to overwrite an existing path;
+when `vaultFile` exists the key is verified against it first. `ImportKey`
+performs the reverse into an empty provider, refusing to replace an existing
+key and verifying against the existing vault before storing. Pass `""` as
+`vaultFile` to skip vault verification (for example when pre-provisioning a
+key before copying the vault). Both functions keep key material out of return
+values and error messages. Example:
+
+```go
+provider, err := secrets.NewOSKeyProvider("gs-secrets", "work-vault")
+if err != nil { /* store unavailable */ }
+err = secrets.ExportKey(provider, "/path/to/vault/.store", "/secure/backup/vault.key")
+// Later, on the destination provider:
+err = secrets.ImportKey(destination, "/path/to/vault/.store", "/secure/backup/vault.key")
+```
+
+An exported key file is the same raw format as `.gs-secrets.key`; it is only
+as safe as its file permissions. `ImportKey` refuses to replace any existing
+provider key. If the stored key is wrong (for example from an unverified
+pre-provisioning import), remove the key file or credential-store entry
+manually and retry. `Rekey` re-encrypts the vault with a new key, so a
+previously exported key only decrypts vault backups made before the rotation;
+export a fresh recovery key after rotating. After migrating, delete the old
+key file or credential-store entry so the old provider no longer unlocks the
+vault.
+
+### Built-in OS key provider
+
+`NewOSKeyProvider(service, account)` returns an `*OSKeyProvider` backed by the
+host's credential vault:
+
+| OS | Backend |
+| --- | --- |
+| macOS | Login Keychain (`SecItem*` generic password, pure Go via purego) |
+| Windows | Credential Manager generic credential (DPAPI-protected) |
+| Linux / BSD | freedesktop.org Secret Service over the session D-Bus |
+
+The constructor validates `service` and `account` (non-empty valid UTF-8,
+no NUL bytes), probes the OS store, and returns an error when the store is
+unavailable — unsupported platform, headless Linux without a Secret Service
+daemon, a locked store, user denial, or timeout. There is **no silent fallback
+to a key file**. Use a stable `(service, account)` pair per vault: the key is
+looked up by those names, and moving to another pair, provider, or machine
+does not bring the key with it. A vault is bound to the key stored by its
+provider; `New` fails with `ErrMasterKeyMissing` if the selected provider has
+no key. Use `ExportKey` from the old provider and `ImportKey` into the new
+provider (or the CLI `--export-key` / `--import-key` flags) for recovery and
+migration; `ImportKey` never overwrites an existing provider key and verifies
+the key against the vault when present.
+
+During `Rotate`, the previous key is stored under the same service with
+account `<account>.bak` until the vault re-encryption finishes. If the process
+is interrupted mid-rotation, decryption errors mention the backup and
+`OSKeyProvider.RestoreBackup()` restores the previous key and removes the
+backup. The provider is consulted on every vault load to detect a missing key,
+so OS prompts or store latency can affect each operation. As with all
+providers, it does not protect against another process running as the same OS
+user that can access the same credential store.
 
 ### Versioning policy
 
@@ -64,6 +163,20 @@ The CLI is designed to be driven from other processes:
 - **stderr carries only diagnostics**: errors and `--verbose` messages.
   Secret values never appear on stderr.
 - **Exit codes**: `0` success, `1` any failure (including missing secret).
+- **Master key provider selection**: `--key-provider file` (default) uses the
+  key file (`--keyfile PATH`). `--key-provider os` requires `--key-account
+  NAME` and optionally accepts `--key-service NAME` (default `gs-secrets`);
+  it uses the OS credential store and cannot be combined with `--keyfile`.
+  Provider startup failures are explicit and never fall back to a file.
+- **Key export/import**: `--export-key FILE` writes the active provider's raw
+  32-byte key to a new file for backup/migration, refuses to overwrite, and
+  writes nothing to stdout or stderr (except a path-only `--verbose` line).
+  `--import-key FILE` stores a raw key file in the selected provider, refusing
+  to replace an existing key and verifying the key against the vault when the
+  vault exists. Neither command prints key material; exported files have the
+  same owner-only permissions as `.gs-secrets.key` and are only as safe as
+  their storage. After migrating providers, remove the old key file or
+  credential-store entry.
 - **Secret values never appear in process arguments.** Use `--set key` to
   read the value from stdin, or `--set key --prompt` for a masked terminal
   prompt:
@@ -110,7 +223,9 @@ do not log the returned string.
 ## Concurrency and lifecycle
 
 - **Atomic writes**: vault and key files are replaced via temp file + fsync +
-  rename; a crash or interruption never leaves a truncated file.
+  rename; exported key files are created with exclusive create (`O_EXCL`) and
+  fsynced without overwriting existing paths, so a crash never leaves a
+  truncated vault or rotated key file and an existing backup is never clobbered.
 - **Inter-process serialization**: every operation takes an advisory
   exclusive lock on `<vault file>.lock` for its read-modify-write cycle.
   Concurrent processes see a consistent vault with no lost updates. The
@@ -118,17 +233,26 @@ do not log the returned string.
   file locking (e.g. plan9) locking is a no-op.
 - **Key rotation**: `Rekey()` (or `gs-secrets --rekey`) replaces the master
   key and re-encrypts the vault. The previous key is kept as
-  `<key file>.bak` until the rotation completes; if a rotation is
-  interrupted, restore the backup:
+  `<key file>.bak` (file provider) or `<account>.bak` in the OS credential
+  store (OS provider) until the rotation completes. For the file provider, if
+  a rotation is interrupted, restore the backup:
 
   ```sh
   mv <vault dir>/.gs-secrets.key.bak <vault dir>/.gs-secrets.key
   ```
 
-  Decryption errors mention this step when a backup is present.
-- **Key loss is permanent data loss.** The vault cannot be decrypted
-  without the key file. Back up `<vault dir>/.gs-secrets.key` together with
-  the vault file, on media with equivalent access protection.
+  For the OS provider, restore it through `OSKeyProvider.RestoreBackup()`.
+  Decryption errors mention the recovery step when a backup is present.
+- **Key loss is permanent data loss.** The vault cannot be decrypted without
+  the master key. With the file provider, back up
+  `<vault dir>/.gs-secrets.key` together with the vault file, on media with
+  equivalent access protection. With the OS provider, the key lives in the OS
+  credential store: losing or resetting that store loses the vault unless you
+  exported a recovery key with `--export-key` (or `ExportKey`). Exported key
+  files are raw 32-byte keys protected only by file permissions; store them
+  separately from the vault with equivalent protection. To migrate, export from
+  the source provider, import into the destination provider, verify access,
+  then remove the old key from the source.
 
 ## Permissions by platform
 
@@ -138,10 +262,14 @@ do not log the returned string.
 | Windows | User-restricted DACL (current user, SYSTEM, Administrators) marked protected against inheritance; set and verified on every open | Operations fail if the DACL cannot be set or verified |
 | Other | Best-effort chmod; documented no-op | — |
 
+The OS key provider does not create or read a key file; vault file and lock
+permissions are still enforced as above. Its key is protected by the OS
+credential store and the logged-in user's account.
+
 ## Reference use case
 
 1. A Go program captures a token with a masked prompt (`--prompt` or
-   `golang.org/x/term`) and stores it through `pkg/store`.
+   `golang.org/x/term`) and stores it through `pkg/secrets`.
 2. A Node.js consumer invokes the binary with `--get`, captures stdout in
    memory, and uses the value without ever writing it to disk.
 3. The token never appears in process arguments, logs, or error output.
