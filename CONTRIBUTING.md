@@ -61,6 +61,18 @@ permissions must update [SECURITY.md](./SECURITY.md) and add tests for the
 failure modes (tampered vault, wrong key, missing key file or provider key,
 unavailable OS store, rotation rollback/recovery).
 
+The OS provider integration test is opt-in because it touches the host
+credential store and ordinary `go test` blocks real keychain access:
+
+```sh
+GS_SECRETS_KEYCHAIN_INTEGRATION=1 go test -count=1 -run '^TestOSKeyProviderIntegration$' -v ./pkg/secrets
+```
+
+CI runs it on macOS and Windows directly. On Linux it runs inside
+`dbus-run-session` with an unlocked `gnome-keyring-daemon --unlock
+--components=secrets`. A headless Linux host without a Secret Service daemon
+cannot run it.
+
 ## Pull request process
 
 1. Create a branch with a descriptive name (`fix/`, `feat/`, `docs/`).
