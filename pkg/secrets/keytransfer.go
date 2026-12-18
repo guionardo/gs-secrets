@@ -42,11 +42,12 @@ func ExportKey(provider KeyProvider, vaultFile, path string) error {
 }
 
 // ImportKey stores the raw 32-byte key from keyPath in provider. It refuses
-// to replace a key already stored by provider; use Rotate/Rekey to change an
-// existing key. When vaultFile exists, the imported key is verified against
-// that vault before anything is stored, so a wrong or tampered key file
-// cannot replace a usable provider key. A missing vaultFile allows
-// pre-provisioning a key before the vault is created.
+// to replace a key already stored by provider; use Rotate/Rekey to change a
+// valid key, or remove a wrong stored key from the provider before retrying.
+// When vaultFile exists, the imported key is verified against that vault
+// before anything is stored, so a wrong or tampered key file cannot replace
+// a usable provider key. A missing vaultFile allows pre-provisioning a key
+// before the vault is created.
 //
 // Errors never include the imported key material.
 func ImportKey(provider KeyProvider, vaultFile, keyPath string) error {
@@ -60,7 +61,7 @@ func ImportKey(provider KeyProvider, vaultFile, keyPath string) error {
 	switch {
 	case err == nil:
 		clear(existing)
-		return errors.New("import master key: selected provider already has a master key; refusing to overwrite (use Rekey to rotate)")
+		return errors.New("import master key: selected provider already has a master key; refusing to overwrite (use Rekey to rotate, or remove the stored key first if it is wrong)")
 	case !errors.Is(err, ErrMasterKeyMissing):
 		return fmt.Errorf("import master key: check existing key: %w", err)
 	}

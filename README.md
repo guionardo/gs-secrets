@@ -90,7 +90,11 @@ refusing to replace an existing key; when the vault exists, the key is verified
 against it first. To switch an existing vault between providers, export from
 the old provider, import into the new one, verify access, then securely remove
 the old key file or OS credential-store entry. The exported key file is only
-as safe as its file permissions.
+as safe as its file permissions. `--rekey` rewrites the vault with a new key,
+so previously exported recovery keys only decrypt pre-rotation vault backups;
+export a fresh recovery key after rotating. If `--import-key` refuses because
+the provider already holds a key, remove that key file or credential-store
+entry manually if it is wrong, or use `--rekey` if it is valid.
 
 **Never pass secrets as command-line arguments.** Use `--set key` to feed
 the value via stdin, or `--set key --prompt` for a masked terminal prompt.

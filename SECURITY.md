@@ -166,9 +166,13 @@ gs-secrets --import-key /secure/offline/vault.key --key-provider os --key-accoun
 ```
 
 Losing the key file, credential-store entry, and any exported recovery key
-means losing the vault. Rotating keys with `--rekey` does not invalidate an
-existing backup that contains the old key version; after migrating providers,
-remove the old key file or credential-store entry.
+means losing the vault. `--rekey` rewrites the vault with a new master key, so
+a previously exported recovery key only decrypts vault backups made before the
+rotation; export a fresh recovery key after rotating. If `--import-key`
+refuses because the provider already holds a key, either it is the wrong key
+(remove the key file or credential-store entry manually, then retry) or the
+key is valid for the vault (use `--rekey` to rotate). After migrating
+providers, remove the old key file or credential-store entry.
 
 ## Reporting a vulnerability
 

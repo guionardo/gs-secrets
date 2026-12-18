@@ -92,8 +92,14 @@ err = secrets.ImportKey(destination, "/path/to/vault/.store", "/secure/backup/va
 ```
 
 An exported key file is the same raw format as `.gs-secrets.key`; it is only
-as safe as its file permissions. After migrating, delete the old key file or
-credential-store entry so the old provider no longer unlocks the vault.
+as safe as its file permissions. `ImportKey` refuses to replace any existing
+provider key. If the stored key is wrong (for example from an unverified
+pre-provisioning import), remove the key file or credential-store entry
+manually and retry. `Rekey` re-encrypts the vault with a new key, so a
+previously exported key only decrypts vault backups made before the rotation;
+export a fresh recovery key after rotating. After migrating, delete the old
+key file or credential-store entry so the old provider no longer unlocks the
+vault.
 
 ### Built-in OS key provider
 
